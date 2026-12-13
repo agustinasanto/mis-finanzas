@@ -108,6 +108,9 @@
     .section-toolbar p{margin:4px 0 0;color:var(--muted);font-size:.92rem}
     .section-toolbar-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
     .section-toolbar-actions button{padding:9px 13px;box-shadow:none}
+    .section-details summary{cursor:pointer;font-weight:700}
+    .section-details[open]>summary{margin-bottom:14px}
+    .credit-row{overflow-wrap:anywhere}
     .section.active .grid>*{opacity:0;animation:fadeLift .62s cubic-bezier(.2,.7,.2,1) forwards}
     .section.active .grid>*:nth-child(1){animation-delay:.02s}
     .section.active .grid>*:nth-child(2){animation-delay:.06s}
@@ -284,6 +287,7 @@
       .section-toolbar{align-items:flex-start;flex-direction:column;padding:2px 2px 8px}
       .section-toolbar-actions{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
       .section-toolbar-actions button{width:100%;min-height:44px}
+      .credit-row{flex-wrap:wrap}
       .table-wrap{max-height:70vh;border:1px solid var(--line);border-radius:14px;overscroll-behavior:contain}
       .table-wrap th{position:sticky;top:0;background:#fff;z-index:2}
       .overlay{align-items:flex-start;justify-content:center;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px))}
@@ -1723,10 +1727,11 @@ alter publication supabase_realtime add table public.mf_states;</div>
       return alerts;
     }
     async function fetchBlueRate(){
+      void fetchSalaryReference();
       try{
         blueState.status='loading';
         marketState.status='loading';
-        const res=await fetch(MARKET_URL,{cache:'no-store'});
+        const res=await fetch(MARKET_URL,{cache:'no-store',signal:AbortSignal.timeout(8000)});
         if(!res.ok)throw new Error('api-failed');
         const rows=await res.json();
         const quotes={};
@@ -1751,6 +1756,35 @@ alter publication supabase_realtime add table public.mf_states;</div>
         marketState={status:'error',quotes:{},updatedAt:'',fetchedAt:null};
       }
       if(activeTab==='inicio')renderAll();
+      else updateSalaryComparison();
+    }
+    let salaryMonth='',salaryReference={status:'loading'};
+    async function fetchSalaryReference(){
+      salaryReference={status:'loading'};
+      updateSalaryComparison();
+      try{
+        const res=await fetch('https://api.bluelytics.com.ar/v2/latest',{signal:AbortSignal.timeout(8000)});
+        if(!res.ok)throw new Error('quote unavailable');
+        const quote=await res.json(),rate=Number(quote.blue?.value_sell);
+        if(!Number.isFinite(rate)||rate<=0)throw new Error('invalid rate');
+        salaryReference={status:'ok',rate,date:quote.last_update};
+      }catch{
+        salaryReference={status:'error'};
+      }
+      updateSalaryComparison();
+    }
+    function updateSalaryComparison(){
+      const root=$('#salaryComparisonResult');
+      if(!root)return;
+      const month=salaryMonth||currentMonth;
+      const salary=data.movimientos.filter((m)=>m.tipo==='ingreso'&&monthKey(m.fecha)===month&&normalizedCategoryName(m.categoria)==='sueldo').reduce((sum,m)=>sum+parseNum(m.monto),0);
+      const usd=new Intl.NumberFormat('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2});
+      const timestamp=new Intl.DateTimeFormat('es-AR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Argentina/Buenos_Aires'});
+      const rows=[['DolarApi',blueState.status,blueState.venta,blueState.fecha],['Bluelytics',salaryReference.status,salaryReference.rate,salaryReference.date]];
+      root.innerHTML=`<p>${salary>0?`Sueldo registrado: <strong>${fmtMoney(salary)}</strong>`:'No hay ingresos en la categoría Sueldo para este mes.'}</p><div class="inline-fields">${rows.map(([name,status,rate,date])=>{
+        const available=status==='ok'&&Number.isFinite(rate)&&rate>0,updated=new Date(date||'');
+        return `<div class="list-item credit-row"><div><strong>${name}</strong><span>${available?`Venta: ${fmtMoney(rate)} por USD`:status==='loading'||status==='idle'?'Consultando…':'No disponible'} </span>${available&&Number.isFinite(updated.getTime())?`<span>Actualizado: ${timestamp.format(updated)}</span>`:''}</div><strong>${available&&salary>0?`USD ${usd.format(salary/rate)}`:'—'}</strong></div>`;
+      }).join('')}</div>`;
     }
     function createTabs(){
       const saved=localStorage.getItem('mf_active_tab_v1');
@@ -1764,7 +1798,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
       document.querySelectorAll('.section').forEach((section)=>section.classList.toggle('active',section.dataset.section===activeTab));
       document.querySelectorAll('.tab-btn').forEach((btn)=>btn.classList.toggle('active',btn.dataset.tab===activeTab));
       if($('#sectionPicker'))$('#sectionPicker').value=activeTab;
-      if(activeTab==='inicio')drawChart();
+      if(activeTab==='inicio'){drawChart();updateSalaryComparison();}
     }
     const sectionTemplate=(id,inner)=>`<section class="section ${activeTab===id?'active':''}" data-section="${id}"><div class="grid">${inner}</div></section>`;
 
@@ -2568,18 +2602,21 @@ alter publication supabase_realtime add table public.mf_states;</div>
       `);
     }
     function renderCuotas(){
-      const activas=data.movimientos.filter((m)=>m.tipo==='gasto'&&m.forma==='cuotas'&&parseNum(m.cuotas)>=1&&remainingInstallments(m)>0);
-      const grouped={};
-      activas.forEach((m)=>{const key=m.cuenta||'Sin cuenta';(grouped[key]=grouped[key]||[]).push(m);});
-      const forecast=cuotaForecast();
-      const suggestedMonth=cuotasManualMonth?cuotasViewMonth:(forecast.find((row)=>row.total>0)?.month||cuotasViewMonth);
-      if(!cuotasManualMonth)cuotasViewMonth=suggestedMonth;
-      const monthItems=activeInstallmentsForMonth(suggestedMonth);
+      const month=cuotasViewMonth, pending=activeInstallmentsForMonth(month);
+      const paid=data.movimientos.filter((m)=>m.esPagoCuota&&m.tipo==='gasto'&&monthKey(m.fecha)===month).sort((a,b)=>b.fecha.localeCompare(a.fecha));
+      const groups=Object.entries(pending.reduce((rows,item)=>{(rows[item.cuenta]??=[]).push(item);return rows;},Object.create(null)));
+      const total=(rows,key)=>fmtMoney(rows.reduce((sum,row)=>sum+parseNum(row[key]),0));
+      const active=data.movimientos.filter((m)=>m.tipo==='gasto'&&m.forma==='cuotas'&&remainingInstallments(m)>0);
+      const list=(rows,empty)=>rows||`<p class="muted">${empty}</p>`;
       return sectionTemplate('cuotas',`
-        <div class="large card"><div class="card-head"><h2>Compras en cuotas activas</h2><span class="pill">${activas.length} activas</span></div><div class="list">${Object.keys(grouped).length?Object.entries(grouped).map(([cuenta,items])=>`<div class="card" style="padding:14px;background:var(--panel-soft)"><div class="card-head"><h3>${escapeHTML(cuenta)}</h3><span class="pill">${items.length} compras</span></div><div class="table-wrap"><table><thead><tr><th>Detalle</th><th>Proxima cuota</th><th>Primer cobro</th><th>Cuota mensual</th><th>Pendiente</th><th>Acciones</th></tr></thead><tbody>${items.map((m)=>{const total=parseNum(m.cuotas),current=currentInstallmentNumber(m),currentMonthKey=cuotaMonthKeys(m)[Math.max(0,current-1)]||installmentStartMonth(m),isSingle=total===1,cuotaMensual=parseNum(m.monto)/total;return `<tr><td>${escapeHTML(m.detalle||m.categoria)}</td><td>${current} / ${total}<div class="muted">${escapeHTML(monthLabel(currentMonthKey))}</div></td><td>${escapeHTML(monthLabel(installmentStartMonth(m)))}</td><td>${fmtMoney(cuotaMensual)}</td><td>${fmtMoney(cuotaMensual*remainingInstallments(m))}</td><td><div class="setup-actions" style="margin-top:0"><button type="button" class="btn-soft" data-edit-cuota="${m.id}">Editar compra</button><button type="button" class="btn-soft" data-next-cuota="${m.id}">${isSingle?'Marcar pagada':'Registrar pago'}</button></div></td></tr>`;}).join('')}</tbody></table></div></div>`).join(''):'<div class="status ok">No hay compras en cuotas activas.</div>'}</div></div>
-        <div class="medium card"><div class="card-head"><h2>Cuotas a pagar</h2><span class="pill">${escapeHTML(monthLabel(suggestedMonth))}</span></div><div class="inline-fields" style="margin-bottom:12px"><div><label for="cuotasViewMonth">Mes a revisar</label><input id="cuotasViewMonth" type="month" value="${escapeHTML(suggestedMonth)}" /></div></div><div class="list">${monthItems.map((item)=>`<div class="list-item"><div><strong>${escapeHTML(item.detalle)}</strong><span>${escapeHTML(item.cuenta)} | ${item.cuotaNumero}/${item.cuotas} | primer cobro ${escapeHTML(monthLabel(item.inicioCobro))}${item.isCurrentDue?'':' | proyectada'}</span>${item.isCurrentDue?'':`<span class="muted">Antes se paga la cuota ${item.nextPendingNumber}.</span>`}</div><div style="min-width:220px;text-align:right"><strong>${fmtMoney(item.montoCuota)}</strong><div class="setup-actions" style="justify-content:flex-end;margin-top:8px"><button type="button" class="btn-soft" data-edit-cuota="${item.id}">Editar compra</button>${item.isCurrentDue?`<button type="button" class="btn-soft" data-pay-cuota="${item.id}" data-pay-month="${suggestedMonth}">${item.cuotas===1?'Marcar pagada':'Registrar pago'}</button>`:''}</div>${item.isCurrentDue?'':`<span class="muted">Todavia no toca pagarla.</span>`}</div></div>`).join('')||'<div class="status ok">Sin compromisos para ese mes.</div>'}</div></div>
-        <div class="medium card"><div class="card-head"><h2>Total comprometido</h2><span class="pill">6 meses</span></div><div class="list">${forecast.map((row)=>`<div class="list-item"><div><strong>${escapeHTML(monthLabel(row.month))}</strong></div><div><strong>${fmtMoney(row.total)}</strong></div></div>`).join('')}</div></div>
-        <div class="large card"><div class="card-head"><h2>Proyeccion de cuotas futuras</h2><span class="pill">Proximos 6 meses</span></div><div class="table-wrap"><table><thead><tr><th>Mes</th><th>Total</th><th>Desglose por tarjeta / cuenta</th></tr></thead><tbody>${forecast.map((row)=>`<tr><td>${escapeHTML(monthLabel(row.month))}</td><td>${fmtMoney(row.total)}</td><td>${Object.keys(row.grouped).length?Object.entries(row.grouped).map(([k,v])=>`${escapeHTML(k)}: ${fmtMoney(v)}`).join(' | '):'Sin cuotas'}</td></tr>`).join('')}</tbody></table></div></div>
+        <div class="large card"><div class="card-head"><h2>Resumen de cuotas</h2><div><label for="cuotasViewMonth">Mes a revisar</label><input id="cuotasViewMonth" type="month" value="${escapeHTML(month)}" /></div></div>
+          <div class="inline-fields"><div class="list-item"><div><strong>Pendiente del mes</strong><span>${pending.length} cargos</span></div><strong>${total(pending,'montoCuota')}</strong></div><div class="list-item"><div><strong>Pagado del mes</strong><span>${paid.length} pagos registrados</span></div><strong>${total(paid,'monto')}</strong></div></div>
+        </div>
+        <div class="large card"><h2>Por pagar, por tarjeta</h2><div class="list">${list(groups.map(([card,items])=>`<div class="soft-panel"><div class="card-head"><h3>${escapeHTML(card)}</h3><strong>${total(items,'montoCuota')}</strong></div><div class="list">${items.map((item)=>`<div class="list-item credit-row"><div><strong>${escapeHTML(item.detalle)}</strong><span>${item.cuotas===1?'Pago único':`Cuota ${item.cuotaNumero} de ${item.cuotas}`}</span>${item.isCurrentDue?'':`<span class="muted">Primero registrá la cuota ${item.nextPendingNumber}.</span>`}</div><div><strong>${fmtMoney(item.montoCuota)}</strong><div class="setup-actions"><button type="button" class="btn-soft" data-edit-cuota="${escapeHTML(item.id)}">Editar compra</button>${item.isCurrentDue?`<button type="button" data-pay-cuota="${escapeHTML(item.id)}" data-pay-month="${escapeHTML(month)}">Marcar pagada</button>`:''}</div></div></div>`).join('')}</div></div>`).join(''),'No hay cuotas pendientes para este mes.')}</div></div>
+        <details class="large card section-details"><summary>Pagos registrados (${paid.length})</summary><div class="list">${list(paid.map((item)=>`<div class="list-item credit-row"><div><strong>${escapeHTML(item.detalle||'Pago de cuota')}</strong><span>${fmtDate(item.fecha)} · ${escapeHTML(item.cuenta||'Sin tarjeta')}</span></div><strong>${fmtMoney(item.monto)}</strong></div>`).join(''),'No hay pagos registrados para este mes.')}</div></details>
+        ${renderCardSettings()}
+        <details class="large card section-details"><summary>Administrar compras activas (${active.length})</summary><div class="list">${list(active.map((item)=>{const next=currentInstallmentNumber(item),due=cuotaMonthKeys(item)[next-1]||installmentStartMonth(item);return `<div class="list-item credit-row"><div><strong>${escapeHTML(item.detalle||item.categoria)}</strong><span>${escapeHTML(item.cuenta||'Sin tarjeta')} · Próximo cobro: ${escapeHTML(monthLabel(due))}</span></div><div class="setup-actions"><button type="button" class="btn-soft" data-edit-cuota="${escapeHTML(item.id)}">Editar</button><button type="button" class="btn-danger" data-cancel-cuota="${escapeHTML(item.id)}">Cancelar por devolución</button></div></div>`;}).join(''),'No hay compras activas.')}</div></details>
+        <details class="large card section-details"><summary>Próximos 6 meses</summary><div class="list">${cuotaForecast().map((row)=>`<div class="list-item credit-row"><div><strong>${escapeHTML(monthLabel(row.month))}</strong><span>${Object.entries(row.grouped).map(([name,amount])=>`${escapeHTML(name)}: ${fmtMoney(amount)}`).join(' · ')||'Sin cuotas'}</span></div><strong>${fmtMoney(row.total)}</strong></div>`).join('')}</div></details>
       `);
     }
     function renderPlanes(){
@@ -3050,7 +3087,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
         addSectionToolbar(renderPresupuestos(),'Presupuestos','Revisá límites y ajustá solamente lo necesario.','<button type="button" data-focus-target="#budgetForm input">Editar montos</button>'),
         addSectionToolbar(renderMetodo(),'Método mensual','Distribuí tus ingresos y convertí el método en presupuestos reales.','<button type="button" data-focus-target="#metodoForm input">Ajustar método</button>'),
         addSectionToolbar(renderAhorros(),'Ahorros','Fondo, metas, ahorro libre e inversiones en un solo lugar.','<button type="button" data-focus-target="#fondoAporteMonto">Aportar al fondo</button><button type="button" class="btn-soft" data-focus-target="#ahorroLibreMonto">Ahorro libre</button>'),
-        addSectionToolbar(renderCuotas(),'Tarjeta de crédito','Controlá cargos, pagos, vencimientos y próximas cuotas.','<button type="button" data-go-tab="movimientos">Cargar compra</button>'),
+        addSectionToolbar(renderCuotas(),'Tarjeta de crédito','Controlá cargos, pagos, vencimientos y próximas cuotas.','<button type="button" id="newCreditPurchase">Cargar compra</button>'),
         addSectionToolbar(renderCompartida(),'Cuenta compartida','Separá dinero del disponible y retiralo cuando lo necesites.','<button type="button" data-focus-target="#sharedAccountAmount">Mover dinero</button>'),
         addSectionToolbar(renderPlanes(),'Compras planeadas','Priorizá compras y registrá cuánto ya reservaste.','<button type="button" data-focus-target="#planNombre">Nueva compra</button>')
       ].join('');
@@ -3064,17 +3101,10 @@ alter publication supabase_realtime add table public.mf_states;</div>
         .replace(/<div class="hint" style="margin-top:12px">En el bloque de ahorro[\s\S]*?<\/div>/,'<div class="hint" style="margin-top:12px">La administracion de ahorro, fondo, metas e inversiones esta centralizada en la solapa Ahorros.</div>')
         .replace(/<div class="hint" style="margin-top:12px">Referencia actual:[\s\S]*?<\/div>/,'<div class="hint" style="margin-top:12px">La administracion de ahorro, fondo, metas e inversiones esta centralizada en la solapa Ahorros.</div>');
     };
-    const finalRenderCuotas=renderCuotas;
     function renderCardSettings(){
       const cards=Array.isArray(data.tarjetas)?data.tarjetas:[],statements=cardStatementRows(currentMonth);
       return `<div class="large card"><div class="card-head"><div><h2>Cierres y vencimientos</h2><p class="muted">Los recordatorios de tarjeta ahora viven acá.</p></div><span class="pill">${cards.filter((item)=>item.activo!==false).length} activas</span></div><form id="cardForm" class="grid"><div class="medium"><label for="cardNombre">Tarjeta</label><input id="cardNombre" required placeholder="ej. Visa Santander" /></div><div class="medium"><label for="cardMonto">Monto estimado</label><input id="cardMonto" type="number" min="0" step="0.01" placeholder="opcional" /></div><div class="medium"><label for="cardCierre">Día de cierre</label><input id="cardCierre" type="number" min="1" max="31" value="20" /></div><div class="medium"><label for="cardVence">Día de vencimiento</label><input id="cardVence" type="number" min="1" max="31" value="10" /></div><div class="large"><label for="cardNotas">Nota</label><input id="cardNotas" placeholder="ej. pagar desde cuenta sueldo" /></div><div class="large"><button type="submit">Guardar tarjeta</button></div></form><div class="list" style="margin-top:14px">${cards.length?cards.map((item)=>{const statement=statements.find((row)=>row.id===item.id);return `<div class="list-item"><div><strong>${escapeHTML(item.nombre)}</strong><span>Cierra día ${item.cierreDia} · vence día ${item.venceDia}${statement?` · próximo vencimiento ${fmtDate(statement.vencimientoFecha)}`:''}${item.notas?` · ${escapeHTML(item.notas)}`:''}</span></div><div style="text-align:right"><strong>${fmtMoney(parseNum(item.monto))}</strong><div class="setup-actions" style="justify-content:flex-end;margin-top:8px"><button type="button" class="btn-soft" data-toggle-card="${item.id}">${item.activo===false?'Activar':'Pausar'}</button><button type="button" class="btn-danger" data-del-card="${item.id}">Eliminar</button></div></div></div>`;}).join(''):'<div class="status ok">Todavía no cargaste cierres ni vencimientos.</div>'}</div></div>`;
     }
-    renderCuotas=function(){
-      const html=finalRenderCuotas()
-        .replaceAll('Cuotas','Tarjeta de credito')
-        .replace(/(<button type="button" class="btn-soft" data-edit-cuota="([^"]+)">Editar compra<\/button>)(<button type="button" class="btn-soft" data-(?:next|pay)-cuota="[^"]+"[^>]*>[^<]+<\/button>)/g,'$1<button type="button" class="btn-danger" data-cancel-cuota="$2">Cancelar por devolucion</button>$3');
-      return html.replace('</div></section>',`${renderCardSettings()}</div></section>`);
-    };
     function productivitySnapshot(){
       const metrics=deriveMetrics(),daily=dailySpendSignal(),cuts=deriveCutSuggestions(),payments=monthPaymentRows(),agenda=upcomingAgendaRows(10);
       const pendingPayments=payments.filter((item)=>item.estado!=='hecho');
@@ -3108,6 +3138,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
       const visibleCategoryCount=Object.values(spendByCategory).filter((value)=>parseNum(value)>0).length;
       const chartCard=`<div class="large card"><div class="card-head"><h2>Gastos por categoria</h2><span class="pill">${escapeHTML(monthLabel(currentMonth))}</span></div><div class="chart-shell"><div class="chart-scroll" id="spendChartScroll"><canvas id="spendChart" width="1100" height="320"></canvas></div><div class="chart-caption">Desliza horizontalmente para ver todas las categorias y toca un punto para abrir sus movimientos.</div><div class="chart-summary"><div><span>Total gastado en el mes</span><strong>${fmtMoney(totalCategorySpend)}</strong></div><span class="pill">${visibleCategoryCount} categorias</span></div></div></div>`;
       html=html.replace('<div class="small"><div class="kpi"><span>Saldo del mes</span>',`${commandCard}<div class="small"><div class="kpi"><span>Saldo del mes</span>`);
+      html=html.replace(/<\/div><\/section>$/, `<div class="large card"><div class="card-head"><h2>Sueldo en dólares</h2><div><label for="salaryComparisonMonth">Mes del sueldo</label><input id="salaryComparisonMonth" type="month" value="${escapeHTML(salaryMonth||currentMonth)}" /></div></div><div id="salaryComparisonResult" aria-live="polite"></div><p class="hint">Compara tu sueldo en pesos al dólar blue vendedor de cada fuente. Se usan las últimas cotizaciones disponibles, no las históricas del mes elegido. No se envía tu sueldo a las fuentes.</p><button type="button" class="btn-soft" id="refreshSalaryQuotes">Actualizar cotizaciones</button></div></div></section>`);
       html=html.replace(/<div class="large card"><div class="card-head"><h2>Gastos por categoria<\/h2><span class="pill">Canvas<\/span><\/div><div class="chart-shell"><div class="chart-scroll" id="spendChartScroll"><canvas id="spendChart" width="1100" height="280"><\/canvas><\/div><div class="chart-caption">[\s\S]*?<\/div><\/div><\/div>/,chartCard);
       return html;
     };
@@ -3137,6 +3168,16 @@ alter publication supabase_realtime add table public.mf_states;</div>
     const finalBindSectionEvents=bindSectionEvents;
     bindSectionEvents=function(){
       finalBindSectionEvents();
+      $('#salaryComparisonMonth')?.addEventListener('change',(event)=>{salaryMonth=event.target.value;updateSalaryComparison();});
+      $('#refreshSalaryQuotes')?.addEventListener('click',()=>fetchBlueRate());
+      $('#newCreditPurchase')?.addEventListener('click',()=>{
+        activeTab='movimientos';
+        localStorage.setItem('mf_active_tab_v1',activeTab);
+        renderSections();
+        populateMovimientoForm({fecha:todayDateKey(),tipo:'gasto',forma:'cuotas',cuotas:1,inicioCobro:cuotasViewMonth});
+        $('#movForma').dispatchEvent(new Event('change'));
+        $('#movMonto').focus();
+      });
       wireNewValueSelect('#movTarjeta','#movTarjetaNueva',NEW_CARD_VALUE);
       wireNewValueSelect('#quickCuenta','#quickCuentaNueva',NEW_CARD_VALUE,cardOptions());
       wireNewValueSelect('#ahorroLibreCuenta','#ahorroLibreCuentaNueva',NEW_SAVINGS_ACCOUNT_VALUE);
