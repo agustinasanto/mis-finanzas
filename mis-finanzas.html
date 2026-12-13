@@ -450,6 +450,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
       </div>
       <div class="top-actions">
         <div class="sync-pill" id="syncState">Conectando con Supabase...</div>
+        <button type="button" class="btn-soft" id="retrySyncBtn" hidden>Reintentar sincronización</button>
         <button type="button" class="btn-soft" id="btnRelock">Salir</button>
         <div class="tabs" id="tabs"></div>
       </div>
@@ -458,7 +459,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
   </div>
 
   <script>
-    const STORAGE_KEY='mf_local_v1',CONFIG_KEY='mf_cfg_v1',BLUE_URL='https://dolarapi.com/v1/dolares/blue',MARKET_URL='https://dolarapi.com/v1/dolares',SESSION_KEY='mf_unlock_v1',REMEMBER_KEY='mf_unlock_remember_v1';
+    const STORAGE_KEY='mf_local_v1',CONFIG_KEY='mf_cfg_v1',OFFLINE_DIRTY_KEY='mf_offline_dirty_v1',BLUE_URL='https://dolarapi.com/v1/dolares/blue',MARKET_URL='https://dolarapi.com/v1/dolares',SESSION_KEY='mf_unlock_v1',REMEMBER_KEY='mf_unlock_remember_v1';
     const EMBEDDED_CONFIG={url:'https://yyawyfzsnwzyhxhytdid.supabase.co',key:'sb_publishable_MuzXxQeIhl5w18eOjMvjBA_z4O1OvMg',code:'finanzas2026'};
     const PRESET_ACCESS={username:'agustinasanto13@gmail.com',salt:'8fd4c3a1c6be4f779e6d2b1a0f5c9a73',passwordHash:'628d94afea4879539138c6e902d7c8b4d810adae65ca3306ca09bbc1b3c87c1a'};
     const TAB_LIST=[['inicio','Inicio'],['movimientos','Movimientos'],['presupuestos','Presupuestos'],['metodo','Método mensual'],['inversiones','Inversiones'],['cuotas','Cuotas'],['planes','Compras planeadas'],['fondo','Fondo'],['calendario','Calendario']];
@@ -492,6 +493,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
         lastRemoteStamp='',
         saveTimer=null,
         skipRemote=false,
+        reconnecting=false,
         authUnsub=null,
         authUser=null,
         isUnlocked=false,
@@ -911,7 +913,26 @@ alter publication supabase_realtime add table public.mf_states;</div>
     function setLoginStatus(type,text){const el=$('#loginStatus');if(!el)return;el.className='status '+type;el.textContent=repairMojibakeString(text);}
 
     function setStatus(type,text){const el=$('#cfgStatus');el.className='status '+type;el.textContent=repairMojibakeString(text);}
-    function sync(type,text){const el=$('#syncState');el.textContent=repairMojibakeString(text);el.dataset.state=type;}
+    function sync(type,text){
+      const el=$('#syncState');if(el){el.textContent=repairMojibakeString(text);el.dataset.state=type;}
+      const retry=$('#retrySyncBtn');if(retry)retry.hidden=syncMode!=='local'&&type!=='err';
+    }
+    function hasPendingOfflineChanges(){return localStorage.getItem(OFFLINE_DIRTY_KEY)==='1';}
+    function markPendingOfflineChanges(){localStorage.setItem(OFFLINE_DIRTY_KEY,'1');}
+    function clearPendingOfflineChanges(){localStorage.removeItem(OFFLINE_DIRTY_KEY);}
+    function enterOfflineMode(message='Supabase no está disponible. Tus cambios se guardan en este dispositivo.'){
+      destroySupabaseClient();
+      syncMode='local';
+      ensurePresetAccess();
+      saveLocal();
+      $('#setupOverlay')?.classList.add('hidden');
+      sync('warn','Modo local temporal');
+      setStatus('warn','Supabase no está disponible. La app seguirá funcionando en modo local.');
+      if(isUnlocked)setLoginStatus('warn',message);
+      else lockApp(`${message} Ingresá con tu usuario y contraseña para continuar.`);
+      try{renderAll();}catch(error){console.error('Render local fallido',error);}
+      refreshAccessOverlays();
+    }
     function normalizeDbUrl(url){
       const value=String(url||'').trim();
       if(!/^https:\/\/[a-z0-9.-]+\/?$/i.test(value))throw new Error('invalid-url');
@@ -1342,9 +1363,15 @@ alter publication supabase_realtime add table public.mf_states;</div>
     function queueRemoteSave(){
       if(syncMode!=='remote'||!sbClient||!activeCode)return;
       clearTimeout(saveTimer);
-      saveTimer=setTimeout(async()=>{try{skipRemote=true;await writeRemoteRow(sbClient,activeCode,data);sync('ok','Cambios sincronizados');}catch(error){skipRemote=false;sync('err',classifySupabaseError(error).text);}},700);
+      saveTimer=setTimeout(async()=>{try{skipRemote=true;await writeRemoteRow(sbClient,activeCode,data);clearPendingOfflineChanges();sync('ok','Cambios sincronizados');}catch(error){skipRemote=false;markPendingOfflineChanges();enterOfflineMode('No pudimos sincronizar el último cambio, pero quedó guardado de forma segura en este dispositivo.');}},700);
     }
-    function persistAndRender(opts={}){normalizeInstallmentPayments(data);saveLocal();renderAll();if(!opts.localOnly)queueRemoteSave();}
+    function persistAndRender(opts={}){
+      normalizeInstallmentPayments(data);
+      saveLocal();
+      if(syncMode==='local'&&!opts.localOnly)markPendingOfflineChanges();
+      renderAll();
+      if(!opts.localOnly)queueRemoteSave();
+    }
     function movimientoMontoMes(mov,month){
       const monto=parseNum(mov.monto);
       if(mov.tipo!=='gasto')return monto;
@@ -2018,6 +2045,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
       $('#btnSaveConfig').addEventListener('click',guardarConfig);
       $('#btnLocalMode').addEventListener('click',modoLocal);
       $('#btnRelock')?.addEventListener('click',()=>{clearSavedAccess();lockApp('Sesión bloqueada. Ingresá con tu usuario y contraseña.');});
+      $('#retrySyncBtn')?.addEventListener('click',retryRemoteConnection);
       $('#fabQuick').addEventListener('click',()=>{$('#quickModal').classList.remove('hidden');if(!$('#quickFecha').value)$('#quickFecha').value=todayDateKey();$('#quickMonto').focus();});
       $('#closeQuickModal').addEventListener('click',()=>$('#quickModal').classList.add('hidden'));
       wireNewValueSelect('#quickCuenta','#quickCuentaNueva',NEW_CARD_VALUE,cardOptions());
@@ -3017,13 +3045,35 @@ alter publication supabase_realtime add table public.mf_states;</div>
       if(text.includes('ahorro')||text.includes('fondo')||text.includes('inversion'))return `En el metodo mensual, el ahorro ahora toma ahorro libre mas aportes al fondo de emergencia. Este mes llevas ${fmtMoney(ahorroGeneralMes(currentMonth))} en ahorro libre, ${fmtMoney(metrics.aportesFondoMes)} al fondo y ${fmtMoney(metrics.inversionesMes)} invertidos.`;
       return `Puedo ayudarte con cierre de mes, cuotas, presupuestos, ahorro, vencimientos, suscripciones y pagos puntuales. Hoy tenes ${fmtMoney(metrics.saldo)} de saldo del mes y ${fmtMoney(metrics.cuotasMes)} comprometidos en cuotas actuales.`;
     }
+    async function retryRemoteConnection(){
+      if(reconnecting)return;
+      reconnecting=true;
+      const button=$('#retrySyncBtn');if(button)button.disabled=true;
+      sync('warn','Reintentando Supabase...');
+      try{
+        ensureLiveConfig();
+        await initRealtimeSync();
+        setLoginStatus('ok','Sincronización recuperada. Tus datos volvieron a estar conectados.');
+      }catch(error){
+        const info=classifySupabaseError(error);
+        enterOfflineMode(info.code==='project-not-found'?'El proyecto de Supabase no está activo. Podés seguir usando la app en este dispositivo.':'Supabase sigue sin responder. Podés continuar usando la app normalmente en este dispositivo.');
+      }finally{
+        reconnecting=false;
+        if(button)button.disabled=false;
+      }
+    }
     async function initRealtimeSync(){
       saveConfig(EMBEDDED_CONFIG);
       if(!hasRemoteConfig(liveConfig)){syncMode='remote';sync('err','No se pudo cargar la conexion embebida');lockApp('No pudimos cargar la conexion. Recarga la pagina.');return;}
       const {client,safeCode}=await connectSupabase(liveConfig.url,liveConfig.key,liveConfig.code);
       syncMode='remote';sync('warn','Sincronizando con Supabase...');
       const remote=await withTimeout(readRemoteRow(client,safeCode),12000,'supabase-timeout');
-      if(remote&&remote.payload){
+      if(hasPendingOfflineChanges()){
+        ensurePresetAccess();
+        normalizeInstallmentPayments(data);
+        await withTimeout(writeRemoteRow(client,safeCode,data),12000,'supabase-timeout');
+        clearPendingOfflineChanges();
+      }else if(remote&&remote.payload){
         data=mergeWithDefaults(remote.payload);
         const presetChanged=ensurePresetAccess();
         const paymentsChanged=normalizeInstallmentPayments(data);
@@ -3099,10 +3149,10 @@ alter publication supabase_realtime add table public.mf_states;</div>
         },7000);
         initRealtimeSync().catch((error)=>{
           const info=classifySupabaseError(error);
-          sync('err',info.code==='unknown'&&String(error?.message||'').includes('supabase-timeout')?'Supabase no respondio a tiempo. Proba recargar en unos segundos.':info.text);
-          setStatus('err',info.text);
-          $('#setupOverlay')?.classList.add('hidden');
-          lockApp(info.code==='network'?'No pudimos reconectar con Supabase ahora mismo. Igual podés entrar con tu usuario y tu contraseña mientras se estabiliza.':'La conexión con Supabase ya está cargada. Entrá con tu usuario y tu contraseña para seguir.');
+          const unavailable=info.code==='project-not-found'
+            ?'El proyecto de Supabase no está activo, pero la app funciona y guarda tus cambios en este dispositivo.'
+            :'Supabase no está disponible ahora, pero la app funciona y guarda tus cambios en este dispositivo.';
+          enterOfflineMode(unavailable);
         });
       }else{
         forceEmbeddedConnectionUI();
