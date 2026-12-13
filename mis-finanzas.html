@@ -483,6 +483,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
     DEF.pagosMes=[];
     DEF.checklist={};
     DEF.fondo.aportes=[];
+    DEF.compartida={nombre:'Cuenta compartida',miembroA:'Agustina',miembroB:'Otra persona',personaActual:'a',gastos:[],liquidaciones:[]};
     let data=clone(DEF),
         liveConfig=null,
         syncMode='remote',
@@ -499,6 +500,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
         isUnlocked=false,
         activeTab='inicio',
         currentMonth=todayMonthKey(),
+        sharedViewMonth=currentMonth,
         cuotasViewMonth=currentMonth,
         cuotasManualMonth=false,
         calendarCursor=new Date(new Date().getFullYear(),new Date().getMonth(),1),
@@ -831,6 +833,19 @@ alter publication supabase_realtime add table public.mf_states;</div>
         })):[]
       }:{basicos:0,ahorrado:0,aportes:[]};
       next.metas=Array.isArray(src.metas)?src.metas:[];
+      const shared=src.compartida&&typeof src.compartida==='object'?src.compartida:{};
+      next.compartida={
+        nombre:String(shared.nombre||DEF.compartida.nombre),
+        miembroA:String(shared.miembroA||DEF.compartida.miembroA),
+        miembroB:String(shared.miembroB||DEF.compartida.miembroB),
+        personaActual:shared.personaActual==='b'?'b':'a',
+        gastos:Array.isArray(shared.gastos)?shared.gastos.map((item)=>(
+          {id:item?.id||uid(),fecha:String(item?.fecha||todayDateKey()),detalle:String(item?.detalle||''),monto:parseNum(item?.monto),categoria:String(item?.categoria||'Otros'),pagadoPor:item?.pagadoPor==='b'?'b':'a',porcentajeA:Math.max(0,Math.min(100,item?.porcentajeA==null?50:parseNum(item.porcentajeA))),notas:String(item?.notas||'')}
+        )):[],
+        liquidaciones:Array.isArray(shared.liquidaciones)?shared.liquidaciones.map((item)=>(
+          {id:item?.id||uid(),fecha:String(item?.fecha||todayDateKey()),desde:item?.desde==='b'?'b':'a',hasta:item?.hasta==='a'?'a':'b',monto:parseNum(item?.monto),notas:String(item?.notas||'')}
+        )):[]
+      };
       next.metodo=src.metodo&&typeof src.metodo==='object'?{
         nombre:src.metodo.nombre||DEF.metodo.nombre,
         items:Array.isArray(src.metodo.items)&&src.metodo.items.length?src.metodo.items.map((item,idx)=>({id:item.id||`item_${idx}`,nombre:item.nombre||`Bloque ${idx+1}`,porcentaje:parseNum(item.porcentaje),color:item.color||DEF.metodo.items[idx]?.color||'var(--pink-2)'})):clone(DEF.metodo.items)
@@ -2750,6 +2765,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
       const month=`${year}-${String(monthIndex+1).padStart(2,'0')}`,events=finalBuildCalendarEvents(year,monthIndex).filter((event)=>!String(event.text||'').startsWith('Recurrente pendiente'));
       (data.suscripciones||[]).filter((item)=>item.activo!==false).forEach((item)=>{const date=monthDateFromDay(month,item.dia||1);events.push({day:date.getDate(),text:`Suscripcion - ${item.nombre} - ${fmtMoney(parseNum(item.monto))}`,className:'event-reminder'});});
       (data.pagosMes||[]).filter((item)=>monthKey(item.fecha||month)===month).forEach((item)=>{const day=new Date(`${item.fecha}T00:00:00`);events.push({day:day.getDate(),text:`Pago - ${item.nombre} - ${fmtMoney(parseNum(item.monto))}`,className:item.estado==='hecho'?'event-card-close':'event-card-due'});});
+      (data.compartida?.gastos||[]).filter((item)=>monthKey(item.fecha)===month).forEach((item)=>{const day=new Date(`${item.fecha}T00:00:00`);events.push({day:day.getDate(),text:`Compartido - ${item.detalle||item.categoria} - ${fmtMoney(parseNum(item.monto))}`,className:'event-reminder'});});
       return events;
     };
     const finalMonthPaymentRows=monthPaymentRows;
@@ -2767,6 +2783,10 @@ alter publication supabase_realtime add table public.mf_states;</div>
     }
     const cuotasTab=TAB_LIST.find((tab)=>tab[0]==='cuotas');
     if(cuotasTab)cuotasTab[1]='Tarjeta de credito';
+    if(!TAB_LIST.some(([id])=>id==='compartida')){
+      const cardIndex=TAB_LIST.findIndex(([id])=>id==='cuotas');
+      TAB_LIST.splice(cardIndex>=0?cardIndex+1:TAB_LIST.length,0,['compartida','Cuenta compartida']);
+    }
     function cancelCreditPurchase(id){
       const item=data.movimientos.find((mov)=>mov.id===id&&mov.tipo==='gasto'&&mov.forma==='cuotas');
       if(!item)return false;
@@ -2775,6 +2795,55 @@ alter publication supabase_realtime add table public.mf_states;</div>
       item.cuotaActual=parseNum(item.cuotas)+1;
       item.detalle=`${item.detalle||item.categoria||'Compra en tarjeta'} (cancelada por devolucion)`;
       return true;
+    }
+    function sharedAccountData(){
+      if(!data.compartida||typeof data.compartida!=='object')data.compartida=clone(DEF.compartida);
+      if(!Array.isArray(data.compartida.gastos))data.compartida.gastos=[];
+      if(!Array.isArray(data.compartida.liquidaciones))data.compartida.liquidaciones=[];
+      return data.compartida;
+    }
+    function sharedAccountSummary(month=''){
+      const shared=sharedAccountData();
+      const expenses=shared.gastos.filter((item)=>!month||monthKey(item.fecha)===month);
+      const settlements=shared.liquidaciones.filter((item)=>!month||monthKey(item.fecha)===month);
+      let paidA=0,paidB=0,owedA=0,owedB=0;
+      expenses.forEach((item)=>{
+        const amount=parseNum(item.monto),shareA=amount*Math.max(0,Math.min(100,parseNum(item.porcentajeA)))/100;
+        if(item.pagadoPor==='b')paidB+=amount;else paidA+=amount;
+        owedA+=shareA;owedB+=amount-shareA;
+      });
+      let balanceA=paidA-owedA;
+      settlements.forEach((item)=>{
+        const amount=parseNum(item.monto);
+        if(item.desde==='a'){balanceA+=amount;}else{balanceA-=amount;}
+      });
+      return{expenses,settlements,total:paidA+paidB,paidA,paidB,owedA,owedB,balanceA,balanceB:-balanceA};
+    }
+    function sharedBalanceText(summary){
+      const shared=sharedAccountData(),amount=Math.abs(summary.balanceA);
+      if(amount<.01)return 'Las cuentas están equilibradas.';
+      return summary.balanceA>0?`${shared.miembroB} le debe ${fmtMoney(amount)} a ${shared.miembroA}.`:`${shared.miembroA} le debe ${fmtMoney(amount)} a ${shared.miembroB}.`;
+    }
+    function renderCompartida(){
+      const shared=sharedAccountData(),monthSummary=sharedAccountSummary(sharedViewMonth),allSummary=sharedAccountSummary();
+      const me=shared.personaActual==='b'?'b':'a',myName=me==='a'?shared.miembroA:shared.miembroB,myPaid=me==='a'?monthSummary.paidA:monthSummary.paidB,myShare=me==='a'?monthSummary.owedA:monthSummary.owedB;
+      const categoryOptions=data.categorias.filter((cat)=>!['Sueldo','Beca'].includes(cat)).map((cat)=>`<option value="${escapeHTML(cat)}">${escapeHTML(cat)}</option>`).join('');
+      const expenseRows=[...monthSummary.expenses].sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha))).map((item)=>{
+        const payer=item.pagadoPor==='b'?shared.miembroB:shared.miembroA,shareA=parseNum(item.monto)*parseNum(item.porcentajeA)/100;
+        return `<div class="list-item"><div><strong>${escapeHTML(item.detalle||item.categoria)}</strong><span>${fmtDate(item.fecha)} · ${escapeHTML(item.categoria)} · pagó ${escapeHTML(payer)}</span><span>${escapeHTML(shared.miembroA)} ${fmtMoney(shareA)} · ${escapeHTML(shared.miembroB)} ${fmtMoney(parseNum(item.monto)-shareA)}${item.notas?` · ${escapeHTML(item.notas)}`:''}</span></div><div style="text-align:right"><strong>${fmtMoney(parseNum(item.monto))}</strong><div class="setup-actions" style="justify-content:flex-end;margin-top:8px"><button type="button" class="btn-soft" data-edit-shared="${item.id}">Editar</button><button type="button" class="btn-danger" data-del-shared="${item.id}">Eliminar</button></div></div></div>`;
+      }).join('');
+      const settlementRows=[...shared.liquidaciones].sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha))).slice(0,10).map((item)=>{
+        const from=item.desde==='b'?shared.miembroB:shared.miembroA,to=item.hasta==='a'?shared.miembroA:shared.miembroB;
+        return `<div class="list-item"><div><strong>${escapeHTML(from)} pagó a ${escapeHTML(to)}</strong><span>${fmtDate(item.fecha)}${item.notas?` · ${escapeHTML(item.notas)}`:''}</span></div><div style="text-align:right"><strong>${fmtMoney(parseNum(item.monto))}</strong><button type="button" class="btn-danger" data-del-shared-settlement="${item.id}" style="margin-top:8px">Eliminar</button></div></div>`;
+      }).join('');
+      return sectionTemplate('compartida',`
+        <div class="large card"><div class="card-head"><div><h2>${escapeHTML(shared.nombre)}</h2><p class="muted">Gastos comunes separados de tu balance personal.</p></div><input id="sharedViewMonth" type="month" value="${sharedViewMonth}" aria-label="Mes de la cuenta compartida" style="max-width:190px" /></div><div class="inline-fields"><div class="list-item"><div><strong>Gastos del mes</strong><span>${monthSummary.expenses.length} registros</span></div><strong>${fmtMoney(monthSummary.total)}</strong></div><div class="list-item"><div><strong>Pagaste vos</strong><span>${escapeHTML(myName)}</span></div><strong>${fmtMoney(myPaid)}</strong></div><div class="list-item"><div><strong>Tu parte</strong><span>Según cada reparto</span></div><strong>${fmtMoney(myShare)}</strong></div></div><div class="status ${Math.abs(monthSummary.balanceA)<.01?'ok':'warn'}" style="margin-top:14px"><strong>${escapeHTML(sharedBalanceText(monthSummary))}</strong><br><span>Balance del mes seleccionado. Balance histórico: ${escapeHTML(sharedBalanceText(allSummary))}</span></div></div>
+        <div class="medium card"><div class="card-head"><h2>Registrar gasto compartido</h2><span class="pill">Reparto flexible</span></div><form id="sharedExpenseForm" class="grid"><input id="sharedExpenseId" type="hidden" /><div class="medium"><label for="sharedAmount">Monto total</label><input id="sharedAmount" type="number" min="0.01" step="0.01" required /></div><div class="medium"><label for="sharedDate">Fecha</label><input id="sharedDate" type="date" required value="${todayDateKey()}" /></div><div class="large"><label for="sharedDetail">Concepto</label><input id="sharedDetail" required placeholder="ej. Supermercado de la semana" /></div><div class="medium"><label for="sharedCategory">Categoría</label><select id="sharedCategory">${categoryOptions}</select></div><div class="medium"><label for="sharedPayer">Quién pagó</label><select id="sharedPayer"><option value="a">${escapeHTML(shared.miembroA)}</option><option value="b">${escapeHTML(shared.miembroB)}</option></select></div><div class="large"><label for="sharedPctA">Parte de ${escapeHTML(shared.miembroA)}: <strong id="sharedSplitLabel">50% · ${escapeHTML(shared.miembroB)} 50%</strong></label><input id="sharedPctA" type="range" min="0" max="100" step="5" value="50" /></div><div class="large"><label for="sharedNotes">Nota</label><input id="sharedNotes" placeholder="opcional" /></div><div class="large setup-actions"><button type="submit" id="sharedExpenseSubmit">Guardar gasto</button><button type="button" class="btn-soft" id="cancelSharedEdit" hidden>Cancelar edición</button></div></form></div>
+        <div class="medium card"><div class="card-head"><h2>Participantes y cuenta</h2><span class="pill">Configuración</span></div><form id="sharedConfigForm" class="grid"><div class="large"><label for="sharedName">Nombre</label><input id="sharedName" required value="${escapeHTML(shared.nombre)}" /></div><div class="medium"><label for="sharedMemberA">Persona 1</label><input id="sharedMemberA" required value="${escapeHTML(shared.miembroA)}" /></div><div class="medium"><label for="sharedMemberB">Persona 2</label><input id="sharedMemberB" required value="${escapeHTML(shared.miembroB)}" /></div><div class="large"><label for="sharedCurrentPerson">Cuál sos vos</label><select id="sharedCurrentPerson"><option value="a" ${shared.personaActual==='a'?'selected':''}>${escapeHTML(shared.miembroA)}</option><option value="b" ${shared.personaActual==='b'?'selected':''}>${escapeHTML(shared.miembroB)}</option></select></div><div class="large"><button type="submit">Guardar configuración</button></div></form><div class="hint" style="margin-top:12px">Cambiar los nombres no modifica el historial ni los saldos.</div></div>
+        <div class="large card"><div class="card-head"><h2>Gastos de ${escapeHTML(monthLabel(sharedViewMonth))}</h2><span class="pill">${monthSummary.expenses.length} movimientos</span></div><div class="list">${expenseRows||'<div class="status ok">Todavía no hay gastos compartidos en este mes.</div>'}</div></div>
+        <div class="medium card"><div class="card-head"><h2>Registrar compensación</h2><span class="pill">Saldar deuda</span></div><form id="sharedSettlementForm" class="grid"><div class="medium"><label for="sharedFrom">Quién transfiere</label><select id="sharedFrom"><option value="a">${escapeHTML(shared.miembroA)}</option><option value="b">${escapeHTML(shared.miembroB)}</option></select></div><div class="medium"><label for="sharedTo">Quién recibe</label><select id="sharedTo"><option value="b">${escapeHTML(shared.miembroB)}</option><option value="a">${escapeHTML(shared.miembroA)}</option></select></div><div class="medium"><label for="sharedSettlementAmount">Monto</label><input id="sharedSettlementAmount" type="number" min="0.01" step="0.01" required /></div><div class="medium"><label for="sharedSettlementDate">Fecha</label><input id="sharedSettlementDate" type="date" required value="${todayDateKey()}" /></div><div class="large"><label for="sharedSettlementNotes">Nota</label><input id="sharedSettlementNotes" placeholder="ej. Transferencia para saldar supermercado" /></div><div class="large"><button type="submit">Registrar transferencia</button></div></form></div>
+        <div class="medium card"><div class="card-head"><h2>Últimas compensaciones</h2><span class="pill">${shared.liquidaciones.length} registradas</span></div><div class="list">${settlementRows||'<div class="status ok">Todavía no registraste transferencias entre participantes.</div>'}</div></div>
+      `);
     }
     function sectionInner(html){
       const marker='<div class="grid">';
@@ -2918,7 +2987,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
     const finalRenderAll=renderAll;
     renderAll=function(){
       if(activeTab==='inversiones'||activeTab==='fondo')activeTab='ahorros';
-      $('#sections').innerHTML=[renderInicio(),renderMovimientos(),renderPresupuestos(),renderMetodo(),renderAhorros(),renderCuotas(),renderPlanes(),renderCalendarioSection()].join('');
+      $('#sections').innerHTML=[renderInicio(),renderMovimientos(),renderPresupuestos(),renderMetodo(),renderAhorros(),renderCuotas(),renderCompartida(),renderPlanes(),renderCalendarioSection()].join('');
       populateCategorySelects();bindSectionEvents();renderSections();drawBudgetChart();convertBlue('ars');repairMojibake();syncLoginPanel();
       const assistantRoot=$('#assistantMessages');
       if(assistantRoot)assistantRoot.innerHTML=(data.chat||[]).slice(-8).map((msg)=>`<div class="list-item"><div><strong>${msg.role==='user'?'Vos':'Asistente'}</strong><span>${escapeHTML(msg.text)}</span></div></div>`).join('')||'<div class="status ok">Todavia no hiciste ninguna consulta.</div>';
@@ -3024,6 +3093,46 @@ alter publication supabase_realtime add table public.mf_states;</div>
       updateRetirementProjection();
       $('#ahorroLibreForm')?.addEventListener('submit',(event)=>{event.preventDefault();const monto=parseNum($('#ahorroLibreMonto')?.value),cuenta=selectedNamedValue('#ahorroLibreCuenta','#ahorroLibreCuentaNueva','cuentasAhorro');if(monto<=0||!cuenta)return;data.movimientos.unshift({id:uid(),tipo:'gasto',monto,fecha:$('#ahorroLibreFecha')?.value||todayDateKey(),categoria:SAVINGS_CATEGORY,forma:'contado',cuenta,cuotas:1,cuotaActual:1,inicioCobro:monthKey($('#ahorroLibreFecha')?.value||todayDateKey()),detalle:$('#ahorroLibreDetalle')?.value.trim()||`Ahorro en ${cuenta}`});event.target.reset();$('#ahorroLibreFecha').value=todayDateKey();persistAndRender();});
       document.querySelectorAll('[data-cancel-cuota]').forEach((btn)=>btn.addEventListener('click',()=>{if(cancelCreditPurchase(btn.dataset.cancelCuota))persistAndRender();}));
+      $('#sharedViewMonth')?.addEventListener('change',(event)=>{sharedViewMonth=event.target.value||currentMonth;renderAll();});
+      $('#sharedConfigForm')?.addEventListener('submit',(event)=>{
+        event.preventDefault();
+        const shared=sharedAccountData();
+        shared.nombre=$('#sharedName').value.trim()||'Cuenta compartida';
+        shared.miembroA=$('#sharedMemberA').value.trim()||'Persona 1';
+        shared.miembroB=$('#sharedMemberB').value.trim()||'Persona 2';
+        shared.personaActual=$('#sharedCurrentPerson').value==='b'?'b':'a';
+        persistAndRender();
+      });
+      const updateSharedSplit=()=>{const shared=sharedAccountData(),pct=Math.max(0,Math.min(100,parseNum($('#sharedPctA')?.value)));if($('#sharedSplitLabel'))$('#sharedSplitLabel').textContent=`${pct}% · ${shared.miembroB} ${100-pct}%`;};
+      $('#sharedPctA')?.addEventListener('input',updateSharedSplit);
+      updateSharedSplit();
+      $('#sharedExpenseForm')?.addEventListener('submit',(event)=>{
+        event.preventDefault();
+        const shared=sharedAccountData(),amount=parseNum($('#sharedAmount').value),date=$('#sharedDate').value||todayDateKey(),id=$('#sharedExpenseId').value;
+        if(amount<=0||!$('#sharedDetail').value.trim()){sync('warn','Completa el concepto y un monto mayor a cero.');return;}
+        const record={id:id||uid(),fecha:date,detalle:$('#sharedDetail').value.trim(),monto:amount,categoria:$('#sharedCategory').value||'Otros',pagadoPor:$('#sharedPayer').value==='b'?'b':'a',porcentajeA:Math.max(0,Math.min(100,parseNum($('#sharedPctA').value))),notas:$('#sharedNotes').value.trim()};
+        const index=shared.gastos.findIndex((item)=>item.id===id);
+        if(index>=0)shared.gastos[index]=record;else shared.gastos.unshift(record);
+        sharedViewMonth=monthKey(date);
+        persistAndRender();
+      });
+      document.querySelectorAll('[data-edit-shared]').forEach((btn)=>btn.addEventListener('click',()=>{
+        const item=sharedAccountData().gastos.find((row)=>row.id===btn.dataset.editShared);if(!item)return;
+        $('#sharedExpenseId').value=item.id;$('#sharedAmount').value=item.monto;$('#sharedDate').value=item.fecha;$('#sharedDetail').value=item.detalle;$('#sharedCategory').value=item.categoria;$('#sharedPayer').value=item.pagadoPor;$('#sharedPctA').value=item.porcentajeA;$('#sharedNotes').value=item.notas||'';
+        $('#sharedExpenseSubmit').textContent='Guardar cambios';$('#cancelSharedEdit').hidden=false;updateSharedSplit();$('#sharedExpenseForm').scrollIntoView({behavior:'smooth',block:'start'});
+      }));
+      $('#cancelSharedEdit')?.addEventListener('click',()=>{const form=$('#sharedExpenseForm');form.reset();$('#sharedExpenseId').value='';$('#sharedDate').value=todayDateKey();$('#sharedPctA').value=50;$('#sharedExpenseSubmit').textContent='Guardar gasto';$('#cancelSharedEdit').hidden=true;updateSharedSplit();});
+      document.querySelectorAll('[data-del-shared]').forEach((btn)=>btn.addEventListener('click',()=>{const shared=sharedAccountData();shared.gastos=shared.gastos.filter((item)=>item.id!==btn.dataset.delShared);persistAndRender();}));
+      $('#sharedSettlementForm')?.addEventListener('submit',(event)=>{
+        event.preventDefault();
+        const shared=sharedAccountData(),from=$('#sharedFrom').value==='b'?'b':'a',to=$('#sharedTo').value==='a'?'a':'b',amount=parseNum($('#sharedSettlementAmount').value),date=$('#sharedSettlementDate').value||todayDateKey();
+        if(from===to){sync('warn','Quien transfiere y quien recibe deben ser personas diferentes.');return;}
+        if(amount<=0){sync('warn','Ingresa un monto mayor a cero para la compensación.');return;}
+        shared.liquidaciones.unshift({id:uid(),fecha:date,desde:from,hasta:to,monto:amount,notas:$('#sharedSettlementNotes').value.trim()});
+        sharedViewMonth=monthKey(date);persistAndRender();
+      });
+      $('#sharedFrom')?.addEventListener('change',(event)=>{if($('#sharedTo'))$('#sharedTo').value=event.target.value==='a'?'b':'a';});
+      document.querySelectorAll('[data-del-shared-settlement]').forEach((btn)=>btn.addEventListener('click',()=>{const shared=sharedAccountData();shared.liquidaciones=shared.liquidaciones.filter((item)=>item.id!==btn.dataset.delSharedSettlement);persistAndRender();}));
       document.querySelectorAll('[data-go-tab]').forEach((btn)=>btn.addEventListener('click',()=>{activeTab=btn.dataset.goTab||'inicio';renderAll();window.scrollTo({top:0,behavior:'smooth'});}));
       document.querySelectorAll('[data-open-quick]').forEach((btn)=>btn.addEventListener('click',()=>{$('#quickModal')?.classList.remove('hidden');if($('#quickFecha')&&!$('#quickFecha').value)$('#quickFecha').value=todayDateKey();$('#quickMonto')?.focus();}));
     };
