@@ -483,7 +483,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
     DEF.pagosMes=[];
     DEF.checklist={};
     DEF.fondo.aportes=[];
-    DEF.compartida={nombre:'Cuenta compartida',miembroA:'Agustina',miembroB:'Otra persona',personaActual:'a',gastos:[],liquidaciones:[]};
+    DEF.compartida={nombre:'Cuenta compartida',miembroA:'Agustina',miembroB:'Otra persona',personaActual:'a',gastos:[],liquidaciones:[],operaciones:[]};
     let data=clone(DEF),
         liveConfig=null,
         syncMode='remote',
@@ -844,6 +844,9 @@ alter publication supabase_realtime add table public.mf_states;</div>
         )):[],
         liquidaciones:Array.isArray(shared.liquidaciones)?shared.liquidaciones.map((item)=>(
           {id:item?.id||uid(),fecha:String(item?.fecha||todayDateKey()),desde:item?.desde==='b'?'b':'a',hasta:item?.hasta==='a'?'a':'b',monto:parseNum(item?.monto),notas:String(item?.notas||'')}
+        )):[],
+        operaciones:Array.isArray(shared.operaciones)?shared.operaciones.map((item)=>(
+          {id:item?.id||uid(),movimientoId:String(item?.movimientoId||''),tipo:item?.tipo==='retiro'?'retiro':'aporte',fecha:String(item?.fecha||todayDateKey()),monto:parseNum(item?.monto),detalle:String(item?.detalle||'')}
         )):[]
       };
       next.metodo=src.metodo&&typeof src.metodo==='object'?{
@@ -1446,6 +1449,9 @@ alter publication supabase_realtime add table public.mf_states;</div>
     function removeMovimiento(id){
       const target=data.movimientos.find((item)=>item.id===id);
       if(!target)return false;
+      if(target.esCuentaCompartida&&target.cuentaCompartidaOperacionId&&data.compartida){
+        data.compartida.operaciones=(data.compartida.operaciones||[]).filter((item)=>item.id!==target.cuentaCompartidaOperacionId);
+      }
       if(target.esAjusteAhorroPlan&&target.planId){
         const plan=data.planes.find((item)=>item.id===target.planId);
         if(plan)plan.ahorrado=Math.max(0,Math.min(parseNum(plan.costo),parseNum(plan.ahorrado)-parseNum(target.planDelta)));
@@ -1568,6 +1574,12 @@ alter publication supabase_realtime add table public.mf_states;</div>
     function startMovimientoEdit(id){
       const mov=data.movimientos.find((item)=>item.id===id);
       if(!mov)return;
+      if(mov.esCuentaCompartida){
+        sync('warn','Esta transferencia se administra desde Cuenta compartida para mantener ambos saldos correctos.');
+        activeTab='compartida';
+        renderAll();
+        return;
+      }
       if(mov.esAjusteAhorroPlan){
         sync('warn','Este movimiento se modifica desde Compras planeadas para mantener correcto el ahorro acumulado.');
         activeTab='planes';
@@ -2009,7 +2021,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
       $('#catForm')?.addEventListener('submit',(event)=>{event.preventDefault();const value=$('#newCat').value.trim();if(!value||data.categorias.includes(value))return;data.categorias.push(value);$('#newCat').value='';persistAndRender();});
       document.querySelectorAll('[data-del-cat]').forEach((btn)=>btn.addEventListener('click',()=>{data.categorias=data.categorias.filter((cat)=>cat!==btn.dataset.delCat);persistAndRender();}));
       document.querySelectorAll('[data-edit-mov]').forEach((btn)=>btn.addEventListener('click',()=>startMovimientoEdit(btn.dataset.editMov)));
-      document.querySelectorAll('[data-del-mov]').forEach((btn)=>btn.addEventListener('click',()=>{data.movimientos=data.movimientos.filter((m)=>m.id!==btn.dataset.delMov);persistAndRender();}));
+      document.querySelectorAll('[data-del-mov]').forEach((btn)=>btn.addEventListener('click',()=>{if(removeMovimiento(btn.dataset.delMov))persistAndRender();}));
       $('#budgetForm')?.addEventListener('submit',(event)=>{event.preventDefault();document.querySelectorAll('[data-budget]').forEach((input)=>{data.presupuestos[input.dataset.budget]=parseNum(input.value);});persistAndRender();});
       $('#applyMetodoBudgets')?.addEventListener('click',()=>{deriveMetodoBudgetPlan().suggestions.forEach((item)=>{data.presupuestos[item.cat]=item.suggested;});persistAndRender();});
       $('#metodoForm')?.addEventListener('submit',(event)=>{event.preventDefault();data.metodo.nombre=$('#metodoNombre').value.trim()||'Método mensual';data.metodo.items=data.metodo.items.map((item)=>({...item,nombre:$(`[data-metodo-nombre="${item.id}"]`)?.value.trim()||item.nombre,porcentaje:parseNum($(`[data-metodo-pct="${item.id}"]`)?.value)}));persistAndRender();});
@@ -2765,7 +2777,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
       const month=`${year}-${String(monthIndex+1).padStart(2,'0')}`,events=finalBuildCalendarEvents(year,monthIndex).filter((event)=>!String(event.text||'').startsWith('Recurrente pendiente'));
       (data.suscripciones||[]).filter((item)=>item.activo!==false).forEach((item)=>{const date=monthDateFromDay(month,item.dia||1);events.push({day:date.getDate(),text:`Suscripcion - ${item.nombre} - ${fmtMoney(parseNum(item.monto))}`,className:'event-reminder'});});
       (data.pagosMes||[]).filter((item)=>monthKey(item.fecha||month)===month).forEach((item)=>{const day=new Date(`${item.fecha}T00:00:00`);events.push({day:day.getDate(),text:`Pago - ${item.nombre} - ${fmtMoney(parseNum(item.monto))}`,className:item.estado==='hecho'?'event-card-close':'event-card-due'});});
-      (data.compartida?.gastos||[]).filter((item)=>monthKey(item.fecha)===month).forEach((item)=>{const day=new Date(`${item.fecha}T00:00:00`);events.push({day:day.getDate(),text:`Compartido - ${item.detalle||item.categoria} - ${fmtMoney(parseNum(item.monto))}`,className:'event-reminder'});});
+      (data.compartida?.operaciones||[]).filter((item)=>monthKey(item.fecha)===month).forEach((item)=>{const day=new Date(`${item.fecha}T00:00:00`);events.push({day:day.getDate(),text:`Cuenta compartida - ${item.tipo==='retiro'?'Retiro':'Transferencia'} - ${fmtMoney(parseNum(item.monto))}`,className:'event-reminder'});});
       return events;
     };
     const finalMonthPaymentRows=monthPaymentRows;
@@ -2984,6 +2996,27 @@ alter publication supabase_realtime add table public.mf_states;</div>
         <div class="large card"><div class="card-head"><h2>Editar presupuestos por categoria</h2><span class="pill">Guardado manual</span></div><form id="budgetForm" class="grid">${rows.map((row)=>{const status=row.presupuesto&&row.gastado>row.presupuesto?'err':row.presupuesto&&row.pct>80?'warn':'ok';return`<div class="medium"><div class="soft-panel"><label for="budget_${escapeHTML(row.cat)}">${escapeHTML(row.cat)}</label><input id="budget_${escapeHTML(row.cat)}" data-budget="${escapeHTML(row.cat)}" type="number" min="0" step="0.01" value="${row.presupuesto||''}" placeholder="Asignar monto" /><div class="hint" style="margin-top:8px">Gastado ${fmtMoney(row.gastado)}${row.cuotas?` | cuotas ${fmtMoney(row.cuotas)}`:''}</div><div class="progress" style="margin-top:10px"><span style="width:${Math.min(100,row.pct||0)}%"></span></div><div class="status ${status}" style="margin-top:10px">${row.presupuesto?`${row.pct}% usado - quedan ${fmtMoney(Math.max(0,row.presupuesto-row.gastado))}`:'Sin presupuesto definido'}</div></div></div>`;}).join('')}<div class="large"><button type="submit">Guardar presupuestos</button></div></form></div>
       `);
     };
+    function sharedAccountOperations(){
+      const shared=sharedAccountData();
+      if(!Array.isArray(shared.operaciones))shared.operaciones=[];
+      return shared.operaciones;
+    }
+    function sharedAccountBalance(){
+      return sharedAccountOperations().reduce((total,item)=>total+(item.tipo==='retiro'?-parseNum(item.monto):parseNum(item.monto)),0);
+    }
+    renderCompartida=function(){
+      const shared=sharedAccountData(),operations=sharedAccountOperations(),balance=Math.max(0,sharedAccountBalance());
+      const monthRows=operations.filter((item)=>monthKey(item.fecha)===sharedViewMonth).sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha)));
+      const contributions=monthRows.filter((item)=>item.tipo!=='retiro').reduce((sum,item)=>sum+parseNum(item.monto),0);
+      const withdrawals=monthRows.filter((item)=>item.tipo==='retiro').reduce((sum,item)=>sum+parseNum(item.monto),0);
+      const rows=monthRows.map((item)=>`<div class="list-item"><div><strong>${item.tipo==='retiro'?'Retiro':'Transferencia a la cuenta'}</strong><span>${fmtDate(item.fecha)}${item.detalle?` · ${escapeHTML(item.detalle)}`:''}</span></div><div style="text-align:right"><strong>${item.tipo==='retiro'?'+':'-'} ${fmtMoney(parseNum(item.monto))}</strong><span class="muted">${item.tipo==='retiro'?'vuelve al disponible':'descuenta del disponible'}</span><button type="button" class="btn-danger" data-del-shared-operation="${item.id}" style="margin-top:8px">Eliminar</button></div></div>`).join('');
+      return sectionTemplate('compartida',`
+        <div class="large card"><div class="card-head"><div><h2>${escapeHTML(shared.nombre||'Cuenta compartida')}</h2><p class="muted">Dinero separado del disponible personal para usar en común.</p></div><input id="sharedAccountMonth" type="month" value="${sharedViewMonth}" aria-label="Mes de la cuenta compartida" style="max-width:190px" /></div><div class="inline-fields"><div class="list-item"><div><strong>Saldo guardado</strong><span>Disponible en esta cuenta</span></div><strong>${fmtMoney(balance)}</strong></div><div class="list-item"><div><strong>Transferido este mes</strong><span>Se descuenta del balance general</span></div><strong>${fmtMoney(contributions)}</strong></div><div class="list-item"><div><strong>Retirado este mes</strong><span>Vuelve al disponible</span></div><strong>${fmtMoney(withdrawals)}</strong></div></div><div class="status ok" style="margin-top:14px">Cada transferencia se registra automáticamente como un egreso en Movimientos. No se suma como un gasto compartido adicional.</div></div>
+        <div class="medium card"><div class="card-head"><h2>Mover dinero</h2><span class="pill">Aporte o retiro</span></div><form id="sharedAccountOperationForm" class="grid"><div class="medium"><label for="sharedAccountType">Operación</label><select id="sharedAccountType"><option value="aporte">Transferir a la cuenta</option><option value="retiro">Retirar de la cuenta</option></select></div><div class="medium"><label for="sharedAccountAmount">Monto</label><input id="sharedAccountAmount" type="number" min="0.01" step="0.01" required /></div><div class="medium"><label for="sharedAccountDate">Fecha</label><input id="sharedAccountDate" type="date" required value="${todayDateKey()}" /></div><div class="medium"><label for="sharedAccountDetail">Nota</label><input id="sharedAccountDetail" placeholder="ej. Dinero para gastos de la casa" /></div><div class="large"><button type="submit" id="sharedAccountOperationSubmit">Transferir y descontar</button></div></form><div class="hint" id="sharedAccountOperationHint" style="margin-top:12px">La transferencia reducirá el saldo disponible del mes elegido.</div></div>
+        <div class="medium card"><div class="card-head"><h2>Configurar cuenta</h2><span class="pill">Nombre</span></div><form id="sharedAccountNameForm" class="grid"><div class="large"><label for="sharedAccountName">Nombre de la cuenta</label><input id="sharedAccountName" required value="${escapeHTML(shared.nombre||'Cuenta compartida')}" placeholder="ej. Gastos de la casa" /></div><div class="large"><button type="submit">Guardar nombre</button></div></form><div class="hint" style="margin-top:12px">El nombre identifica esta cuenta en el historial de Movimientos.</div></div>
+        <div class="large card"><div class="card-head"><h2>Movimientos de ${escapeHTML(monthLabel(sharedViewMonth))}</h2><span class="pill">${monthRows.length} registros</span></div><div class="list">${rows||'<div class="status ok">Todavía no moviste dinero hacia o desde esta cuenta durante este mes.</div>'}</div></div>
+      `);
+    };
     const finalRenderAll=renderAll;
     renderAll=function(){
       if(activeTab==='inversiones'||activeTab==='fondo')activeTab='ahorros';
@@ -3133,6 +3166,37 @@ alter publication supabase_realtime add table public.mf_states;</div>
       });
       $('#sharedFrom')?.addEventListener('change',(event)=>{if($('#sharedTo'))$('#sharedTo').value=event.target.value==='a'?'b':'a';});
       document.querySelectorAll('[data-del-shared-settlement]').forEach((btn)=>btn.addEventListener('click',()=>{const shared=sharedAccountData();shared.liquidaciones=shared.liquidaciones.filter((item)=>item.id!==btn.dataset.delSharedSettlement);persistAndRender();}));
+      $('#sharedAccountMonth')?.addEventListener('change',(event)=>{sharedViewMonth=event.target.value||currentMonth;renderAll();});
+      $('#sharedAccountNameForm')?.addEventListener('submit',(event)=>{
+        event.preventDefault();
+        const shared=sharedAccountData(),name=$('#sharedAccountName').value.trim()||'Cuenta compartida';
+        shared.nombre=name;
+        const operationIds=new Set(sharedAccountOperations().map((item)=>item.id));
+        data.movimientos.filter((item)=>item.esCuentaCompartida&&operationIds.has(item.cuentaCompartidaOperacionId)).forEach((item)=>{item.cuenta=name;});
+        persistAndRender();
+      });
+      const refreshSharedAccountOperation=()=>{
+        const withdrawal=$('#sharedAccountType')?.value==='retiro',button=$('#sharedAccountOperationSubmit'),hint=$('#sharedAccountOperationHint');
+        if(button)button.textContent=withdrawal?'Retirar y devolver al disponible':'Transferir y descontar';
+        if(hint)hint.textContent=withdrawal?`Podés retirar hasta ${fmtMoney(Math.max(0,sharedAccountBalance()))}. El retiro se registra como ingreso y vuelve al disponible.`:'La transferencia se registra como egreso y reduce el saldo disponible del mes elegido.';
+      };
+      $('#sharedAccountType')?.addEventListener('change',refreshSharedAccountOperation);refreshSharedAccountOperation();
+      $('#sharedAccountOperationForm')?.addEventListener('submit',(event)=>{
+        event.preventDefault();
+        const shared=sharedAccountData(),type=$('#sharedAccountType').value==='retiro'?'retiro':'aporte',amount=parseNum($('#sharedAccountAmount').value),date=$('#sharedAccountDate').value||todayDateKey(),detail=$('#sharedAccountDetail').value.trim();
+        if(amount<=0){sync('warn','Ingresá un monto mayor a cero.');return;}
+        if(type==='retiro'&&amount>Math.max(0,sharedAccountBalance())){sync('warn',`El saldo disponible en la cuenta es ${fmtMoney(Math.max(0,sharedAccountBalance()))}.`);return;}
+        const operationId=uid(),movementId=uid();
+        sharedAccountOperations().unshift({id:operationId,movimientoId:movementId,tipo:type,fecha:date,monto:amount,detalle:detail});
+        data.movimientos.unshift({id:movementId,tipo:type==='retiro'?'ingreso':'gasto',monto:amount,fecha:date,categoria:SAVINGS_CATEGORY,forma:'contado',cuenta:shared.nombre||'Cuenta compartida',cuotas:1,cuotaActual:1,inicioCobro:monthKey(date),detalle:detail||`${type==='retiro'?'Retiro de':'Transferencia a'} ${shared.nombre||'Cuenta compartida'}`,esCuentaCompartida:true,cuentaCompartidaOperacionId:operationId});
+        sharedViewMonth=monthKey(date);persistAndRender();
+      });
+      document.querySelectorAll('[data-del-shared-operation]').forEach((btn)=>btn.addEventListener('click',()=>{
+        const shared=sharedAccountData(),operation=sharedAccountOperations().find((item)=>item.id===btn.dataset.delSharedOperation);if(!operation)return;
+        shared.operaciones=sharedAccountOperations().filter((item)=>item.id!==operation.id);
+        data.movimientos=data.movimientos.filter((item)=>item.id!==operation.movimientoId&&item.cuentaCompartidaOperacionId!==operation.id);
+        persistAndRender();
+      }));
       document.querySelectorAll('[data-go-tab]').forEach((btn)=>btn.addEventListener('click',()=>{activeTab=btn.dataset.goTab||'inicio';renderAll();window.scrollTo({top:0,behavior:'smooth'});}));
       document.querySelectorAll('[data-open-quick]').forEach((btn)=>btn.addEventListener('click',()=>{$('#quickModal')?.classList.remove('hidden');if($('#quickFecha')&&!$('#quickFecha').value)$('#quickFecha').value=todayDateKey();$('#quickMonto')?.focus();}));
     };
