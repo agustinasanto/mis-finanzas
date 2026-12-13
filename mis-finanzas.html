@@ -65,6 +65,7 @@
     .top-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
     .sync-pill{padding:10px 14px;border-radius:999px;background:linear-gradient(180deg,#ffffff,#fff3f8);border:1px solid var(--line);font-size:.92rem;min-width:190px;text-align:center;box-shadow:var(--glow)}
     .tabs{display:flex;gap:8px;flex-wrap:wrap}
+    .section-picker{display:none}
     .tab-btn{background:linear-gradient(180deg,#fffafd,#fff1f7);border:1px solid var(--line);box-shadow:none;padding:10px 14px}
     .tab-btn.active{background:linear-gradient(135deg,#f6d3e4,#eaa1c4);border-color:transparent;color:#633f52;box-shadow:0 12px 24px rgba(231,141,183,.18)}
     .grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:var(--gap)}
@@ -102,6 +103,11 @@
     .inline-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
     .section{display:none}
     .section.active{display:block}
+    .section-toolbar{grid-column:span 12;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:4px 2px 8px;border-bottom:1px solid rgba(231,221,226,.82)}
+    .section-toolbar h2{margin:0;font-size:1.35rem;color:#433944}
+    .section-toolbar p{margin:4px 0 0;color:var(--muted);font-size:.92rem}
+    .section-toolbar-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+    .section-toolbar-actions button{padding:9px 13px;box-shadow:none}
     .section.active .grid>*{opacity:0;animation:fadeLift .62s cubic-bezier(.2,.7,.2,1) forwards}
     .section.active .grid>*:nth-child(1){animation-delay:.02s}
     .section.active .grid>*:nth-child(2){animation-delay:.06s}
@@ -267,11 +273,19 @@
       .topbar{border-radius:22px;top:8px}
       .brand{width:100%}
       .brand h1{font-size:1.42rem}
+      .brand p{display:none}
       .top-actions{width:100%;justify-content:stretch}
-      .sync-pill{min-width:0;width:100%}
+      .sync-pill{min-width:0;width:100%;padding:7px 10px;font-size:.82rem}
       .tabs{flex-wrap:nowrap;overflow:auto;padding-bottom:2px;scrollbar-width:none;width:100%}
       .tabs::-webkit-scrollbar{display:none}
       .tab-btn{flex:0 0 auto;white-space:nowrap}
+      .tabs .tab-btn{display:none}
+      .section-picker{display:block;width:100%;background:#fff;font-weight:650}
+      .section-toolbar{align-items:flex-start;flex-direction:column;padding:2px 2px 8px}
+      .section-toolbar-actions{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+      .section-toolbar-actions button{width:100%;min-height:44px}
+      .table-wrap{max-height:70vh;border:1px solid var(--line);border-radius:14px;overscroll-behavior:contain}
+      .table-wrap th{position:sticky;top:0;background:#fff;z-index:2}
       .overlay{align-items:flex-start;justify-content:center;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px))}
       .card,.overlay-card,.modal-card{border-radius:20px;padding:12px}
       .category-modal-card{max-height:86vh}
@@ -1739,14 +1753,18 @@ alter publication supabase_realtime add table public.mf_states;</div>
       if(activeTab==='inicio')renderAll();
     }
     function createTabs(){
-      $('#tabs').innerHTML=TAB_LIST.map(([id,label])=>`<button type="button" class="tab-btn ${activeTab===id?'active':''}" data-tab="${id}">${label}</button>`).join('');
-      $('#tabs').addEventListener('click',(event)=>{const btn=event.target.closest('[data-tab]');if(!btn)return;activeTab=btn.dataset.tab;renderSections();});
+      const saved=localStorage.getItem('mf_active_tab_v1');
+      if(TAB_LIST.some(([id])=>id===saved))activeTab=saved;
+      const options=TAB_LIST.map(([id,label])=>`<option value="${id}" ${activeTab===id?'selected':''}>${label}</option>`).join('');
+      $('#tabs').innerHTML=`<select class="section-picker" id="sectionPicker" aria-label="Elegir sección">${options}</select>`+TAB_LIST.map(([id,label])=>`<button type="button" class="tab-btn ${activeTab===id?'active':''}" data-tab="${id}">${label}</button>`).join('');
+      $('#tabs').addEventListener('click',(event)=>{const btn=event.target.closest('[data-tab]');if(!btn)return;activeTab=btn.dataset.tab;localStorage.setItem('mf_active_tab_v1',activeTab);renderSections();});
+      $('#sectionPicker')?.addEventListener('change',(event)=>{activeTab=event.target.value;localStorage.setItem('mf_active_tab_v1',activeTab);renderSections();window.scrollTo({top:0,behavior:'smooth'});});
     }
     function renderSections(){
       document.querySelectorAll('.section').forEach((section)=>section.classList.toggle('active',section.dataset.section===activeTab));
       document.querySelectorAll('.tab-btn').forEach((btn)=>btn.classList.toggle('active',btn.dataset.tab===activeTab));
+      if($('#sectionPicker'))$('#sectionPicker').value=activeTab;
       if(activeTab==='inicio')drawChart();
-      if(activeTab==='calendario')renderCalendario();
     }
     const sectionTemplate=(id,inner)=>`<section class="section ${activeTab===id?'active':''}" data-section="${id}"><div class="grid">${inner}</div></section>`;
 
@@ -2799,6 +2817,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
       const cardIndex=TAB_LIST.findIndex(([id])=>id==='cuotas');
       TAB_LIST.splice(cardIndex>=0?cardIndex+1:TAB_LIST.length,0,['compartida','Cuenta compartida']);
     }
+    for(let i=TAB_LIST.length-1;i>=0;i--)if(TAB_LIST[i][0]==='calendario')TAB_LIST.splice(i,1);
     function cancelCreditPurchase(id){
       const item=data.movimientos.find((mov)=>mov.id===id&&mov.tipo==='gasto'&&mov.forma==='cuotas');
       if(!item)return false;
@@ -3017,10 +3036,24 @@ alter publication supabase_realtime add table public.mf_states;</div>
         <div class="large card"><div class="card-head"><h2>Movimientos de ${escapeHTML(monthLabel(sharedViewMonth))}</h2><span class="pill">${monthRows.length} registros</span></div><div class="list">${rows||'<div class="status ok">Todavía no moviste dinero hacia o desde esta cuenta durante este mes.</div>'}</div></div>
       `);
     };
+    function addSectionToolbar(html,title,description,actions=''){
+      const toolbar=`<div class="section-toolbar"><div><h2>${escapeHTML(title)}</h2><p>${escapeHTML(description)}</p></div>${actions?`<div class="section-toolbar-actions">${actions}</div>`:''}</div>`;
+      return String(html||'').replace('<div class="grid">',`<div class="grid">${toolbar}`);
+    }
     const finalRenderAll=renderAll;
     renderAll=function(){
       if(activeTab==='inversiones'||activeTab==='fondo')activeTab='ahorros';
-      $('#sections').innerHTML=[renderInicio(),renderMovimientos(),renderPresupuestos(),renderMetodo(),renderAhorros(),renderCuotas(),renderCompartida(),renderPlanes(),renderCalendarioSection()].join('');
+      if(activeTab==='calendario')activeTab='inicio';
+      $('#sections').innerHTML=[
+        renderInicio(),
+        addSectionToolbar(renderMovimientos(),'Movimientos','Cargá, buscá y corregí ingresos o gastos.','<button type="button" data-focus-target="#movMonto">Carga manual</button><button type="button" class="btn-soft" data-open-quick="1">Carga rápida</button>'),
+        addSectionToolbar(renderPresupuestos(),'Presupuestos','Revisá límites y ajustá solamente lo necesario.','<button type="button" data-focus-target="#budgetForm input">Editar montos</button>'),
+        addSectionToolbar(renderMetodo(),'Método mensual','Distribuí tus ingresos y convertí el método en presupuestos reales.','<button type="button" data-focus-target="#metodoForm input">Ajustar método</button>'),
+        addSectionToolbar(renderAhorros(),'Ahorros','Fondo, metas, ahorro libre e inversiones en un solo lugar.','<button type="button" data-focus-target="#fondoAporteMonto">Aportar al fondo</button><button type="button" class="btn-soft" data-focus-target="#ahorroLibreMonto">Ahorro libre</button>'),
+        addSectionToolbar(renderCuotas(),'Tarjeta de crédito','Controlá cargos, pagos, vencimientos y próximas cuotas.','<button type="button" data-go-tab="movimientos">Cargar compra</button>'),
+        addSectionToolbar(renderCompartida(),'Cuenta compartida','Separá dinero del disponible y retiralo cuando lo necesites.','<button type="button" data-focus-target="#sharedAccountAmount">Mover dinero</button>'),
+        addSectionToolbar(renderPlanes(),'Compras planeadas','Priorizá compras y registrá cuánto ya reservaste.','<button type="button" data-focus-target="#planNombre">Nueva compra</button>')
+      ].join('');
       populateCategorySelects();bindSectionEvents();renderSections();drawBudgetChart();convertBlue('ars');repairMojibake();syncLoginPanel();
       const assistantRoot=$('#assistantMessages');
       if(assistantRoot)assistantRoot.innerHTML=(data.chat||[]).slice(-8).map((msg)=>`<div class="list-item"><div><strong>${msg.role==='user'?'Vos':'Asistente'}</strong><span>${escapeHTML(msg.text)}</span></div></div>`).join('')||'<div class="status ok">Todavia no hiciste ninguna consulta.</div>';
@@ -3032,10 +3065,15 @@ alter publication supabase_realtime add table public.mf_states;</div>
         .replace(/<div class="hint" style="margin-top:12px">Referencia actual:[\s\S]*?<\/div>/,'<div class="hint" style="margin-top:12px">La administracion de ahorro, fondo, metas e inversiones esta centralizada en la solapa Ahorros.</div>');
     };
     const finalRenderCuotas=renderCuotas;
+    function renderCardSettings(){
+      const cards=Array.isArray(data.tarjetas)?data.tarjetas:[],statements=cardStatementRows(currentMonth);
+      return `<div class="large card"><div class="card-head"><div><h2>Cierres y vencimientos</h2><p class="muted">Los recordatorios de tarjeta ahora viven acá.</p></div><span class="pill">${cards.filter((item)=>item.activo!==false).length} activas</span></div><form id="cardForm" class="grid"><div class="medium"><label for="cardNombre">Tarjeta</label><input id="cardNombre" required placeholder="ej. Visa Santander" /></div><div class="medium"><label for="cardMonto">Monto estimado</label><input id="cardMonto" type="number" min="0" step="0.01" placeholder="opcional" /></div><div class="medium"><label for="cardCierre">Día de cierre</label><input id="cardCierre" type="number" min="1" max="31" value="20" /></div><div class="medium"><label for="cardVence">Día de vencimiento</label><input id="cardVence" type="number" min="1" max="31" value="10" /></div><div class="large"><label for="cardNotas">Nota</label><input id="cardNotas" placeholder="ej. pagar desde cuenta sueldo" /></div><div class="large"><button type="submit">Guardar tarjeta</button></div></form><div class="list" style="margin-top:14px">${cards.length?cards.map((item)=>{const statement=statements.find((row)=>row.id===item.id);return `<div class="list-item"><div><strong>${escapeHTML(item.nombre)}</strong><span>Cierra día ${item.cierreDia} · vence día ${item.venceDia}${statement?` · próximo vencimiento ${fmtDate(statement.vencimientoFecha)}`:''}${item.notas?` · ${escapeHTML(item.notas)}`:''}</span></div><div style="text-align:right"><strong>${fmtMoney(parseNum(item.monto))}</strong><div class="setup-actions" style="justify-content:flex-end;margin-top:8px"><button type="button" class="btn-soft" data-toggle-card="${item.id}">${item.activo===false?'Activar':'Pausar'}</button><button type="button" class="btn-danger" data-del-card="${item.id}">Eliminar</button></div></div></div>`;}).join(''):'<div class="status ok">Todavía no cargaste cierres ni vencimientos.</div>'}</div></div>`;
+    }
     renderCuotas=function(){
-      return finalRenderCuotas()
+      const html=finalRenderCuotas()
         .replaceAll('Cuotas','Tarjeta de credito')
         .replace(/(<button type="button" class="btn-soft" data-edit-cuota="([^"]+)">Editar compra<\/button>)(<button type="button" class="btn-soft" data-(?:next|pay)-cuota="[^"]+"[^>]*>[^<]+<\/button>)/g,'$1<button type="button" class="btn-danger" data-cancel-cuota="$2">Cancelar por devolucion</button>$3');
+      return html.replace('</div></section>',`${renderCardSettings()}</div></section>`);
     };
     function productivitySnapshot(){
       const metrics=deriveMetrics(),daily=dailySpendSignal(),cuts=deriveCutSuggestions(),payments=monthPaymentRows(),agenda=upcomingAgendaRows(10);
@@ -3051,8 +3089,8 @@ alter publication supabase_realtime add table public.mf_states;</div>
       });
       let action={title:'Registrar gastos de hoy',text:'Carga lo que gastaste hoy para que el saldo diario no mienta.',tab:'movimientos',cta:'Cargar movimiento'};
       if(metrics.ingresosMes<=0)action={title:'Cargar sueldo del mes',text:'Sin ingresos cargados, los presupuestos y el disponible diario quedan incompletos.',tab:'movimientos',cta:'Cargar ingreso'};
-      else if(agendaSoon.length)action={title:'Revisar vencimientos cercanos',text:`Tenes ${agendaSoon.length} compromiso${agendaSoon.length===1?'':'s'} en los proximos 7 dias.`,tab:'calendario',cta:'Ver calendario'};
-      else if(pendingPayments.length)action={title:'Ordenar pagos pendientes',text:`Quedan ${pendingPayments.length} pago${pendingPayments.length===1?'':'s'} del mes sin marcar.`,tab:'calendario',cta:'Ver pagos'};
+      else if(agendaSoon.length)action={title:'Revisar vencimientos cercanos',text:`Tenes ${agendaSoon.length} compromiso${agendaSoon.length===1?'':'s'} en los proximos 7 dias.`,tab:'cuotas',cta:'Ver vencimientos'};
+      else if(pendingPayments.length)action={title:'Ordenar pagos pendientes',text:`Quedan ${pendingPayments.length} pago${pendingPayments.length===1?'':'s'} del mes sin marcar.`,tab:'movimientos',cta:'Ver movimientos'};
       else if(cuts[0])action={title:`Mirar ${cuts[0].cat}`,text:cuts[0].reason,tab:'presupuestos',cta:'Ajustar presupuesto'};
       return{metrics,daily,cuts,pendingPayments,agendaSoon,action};
     }
@@ -3076,7 +3114,9 @@ alter publication supabase_realtime add table public.mf_states;</div>
     const finalRenderMovimientos=renderMovimientos;
     renderMovimientos=function(){
       const frecuentes=data.frecuentes||[];
+      const subs=data.suscripciones||[];
       const frequentCard=`<div class="medium card"><div class="card-head"><h2>Gastos frecuentes</h2><span class="pill">${frecuentes.length} guardados</span></div><form id="frequentForm" class="grid"><div class="medium"><label for="freqNombre">Nombre</label><input id="freqNombre" required placeholder="ej. Bondi" /></div><div class="medium"><label for="freqMonto">Monto</label><input id="freqMonto" type="number" min="0" step="0.01" required /></div><div class="medium"><label for="freqCategoria">Categoria</label><select id="freqCategoria">${data.categorias.map((cat)=>`<option value="${escapeHTML(cat)}">${escapeHTML(cat)}</option>`).join('')}</select></div><div class="medium"><label for="freqCuenta">Cuenta</label><input id="freqCuenta" placeholder="opcional" /></div><div class="large"><label for="freqDetalle">Nota</label><input id="freqDetalle" placeholder="opcional" /></div><div class="large"><button type="submit">Guardar acceso rapido</button></div></form><div class="list" style="margin-top:12px">${frecuentes.length?frecuentes.map((item)=>`<div class="list-item"><div><strong>${escapeHTML(item.nombre)}</strong><span>${escapeHTML(item.categoria||'Otros')} · ${fmtMoney(parseNum(item.monto))}</span></div><div class="setup-actions" style="margin-top:0"><button type="button" class="btn-soft" data-use-frequent="${item.id}">Usar hoy</button><button type="button" class="btn-danger" data-del-frequent="${item.id}">Eliminar</button></div></div>`).join(''):'<div class="status ok">Guarda consumos repetidos para cargarlos en un toque.</div>'}</div></div>`;
+      const subscriptionCard=`<details class="medium card"><summary style="cursor:pointer;font-weight:700">Suscripciones y débitos automáticos <span class="pill" style="float:right">${subs.filter((item)=>item.activo!==false).length} activos</span></summary><form id="subForm" class="grid" style="margin-top:16px"><div class="medium"><label for="subNombre">Nombre</label><input id="subNombre" required placeholder="ej. Netflix" /></div><div class="medium"><label for="subMonto">Monto</label><input id="subMonto" type="number" min="0" step="0.01" required /></div><div class="medium"><label for="subDia">Día de cobro</label><input id="subDia" type="number" min="1" max="31" value="1" /></div><div class="medium"><label for="subCategoria">Categoría</label><select id="subCategoria">${data.categorias.map((cat)=>`<option value="${escapeHTML(cat)}">${escapeHTML(cat)}</option>`).join('')}</select></div><div class="large"><button type="submit">Guardar suscripción</button></div></form><div class="list" style="margin-top:12px">${subs.length?subs.map((item)=>`<div class="list-item"><div><strong>${escapeHTML(item.nombre)}</strong><span>Día ${item.dia||1} · ${escapeHTML(item.categoria||'Servicios')} · ${item.activo===false?'pausada':'activa'}</span></div><div style="text-align:right"><strong>${fmtMoney(parseNum(item.monto))}</strong><div class="setup-actions" style="justify-content:flex-end;margin-top:8px"><button type="button" class="btn-soft" data-toggle-sub="${item.id}">${item.activo===false?'Activar':'Pausar'}</button><button type="button" class="btn-danger" data-del-sub="${item.id}">Eliminar</button></div></div></div>`).join(''):'<div class="status ok">Agregá acá los cobros que se repiten todos los meses.</div>'}</div></details>`;
       const toolsCard=`<div class="medium card"><div class="card-head"><h2>Backup, importacion y deshacer</h2><span class="pill">Seguridad</span></div><div class="list"><div class="list-item"><div><strong>Backup completo</strong><span>Descarga toda la app en JSON</span></div><button type="button" class="btn-soft" id="exportJsonBtn">Exportar JSON</button></div><div class="list-item"><div><strong>Movimientos filtrados</strong><span>Descarga el historial visible en CSV</span></div><button type="button" class="btn-soft" id="exportCsvBtn">Exportar CSV</button></div><div class="list-item"><div><strong>Deshacer ultimo movimiento</strong><span>Elimina el movimiento mas reciente si fue un error</span></div><button type="button" class="btn-soft" id="undoLastMovement">Deshacer</button></div></div><label for="importMovText" style="margin-top:12px">Importar movimientos</label><textarea id="importMovText" rows="4" placeholder="fecha,monto,categoria,detalle&#10;2026-05-10,2500,Transporte,Sube"></textarea><button type="button" class="btn-soft" id="importMovBtn" style="margin-top:10px">Importar texto</button></div>`;
       let rendered=finalRenderMovimientos();
       const paymentAccountField=`<div class="medium mov-contado"><label for="movCuenta">Cuenta</label><input id="movCuenta" placeholder="ej. Cuenta sueldo" /></div><div class="medium mov-cuotas"><label for="movTarjeta">Tarjeta</label><select id="movTarjeta" required>${cardOptions()}</select><input id="movTarjetaNueva" placeholder="Nombre de la nueva tarjeta" style="display:none;margin-top:8px" /></div>`;
@@ -3085,7 +3125,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
       const categoriesStart=rendered.indexOf('<div class="medium card"><div class="card-head"><h2>Categorias personalizadas</h2>',recurringStart);
       if(recurringStart>=0&&categoriesStart>recurringStart)rendered=rendered.slice(0,recurringStart)+rendered.slice(categoriesStart);
       return rendered
-        .replace('<div class="medium card"><div class="card-head"><h2>Categorias personalizadas</h2>',`${frequentCard}<div class="medium card"><div class="card-head"><h2>Categorias personalizadas</h2>`)
+        .replace('<div class="medium card"><div class="card-head"><h2>Categorias personalizadas</h2>',`${frequentCard}${subscriptionCard}<div class="medium card"><div class="card-head"><h2>Categorias personalizadas</h2>`)
         .replace(/<div class="medium card"><div class="card-head"><h2>Backup y exportacion<\/h2>[\s\S]*?<\/div><\/div>\s*<div class="large card"><div class="card-head"><h2>Historial completo<\/h2>/,`${toolsCard}<div class="large card"><div class="card-head"><h2>Historial completo</h2>`);
     };
     const finalRenderCalendarioSection=renderCalendarioSection;
@@ -3197,7 +3237,8 @@ alter publication supabase_realtime add table public.mf_states;</div>
         data.movimientos=data.movimientos.filter((item)=>item.id!==operation.movimientoId&&item.cuentaCompartidaOperacionId!==operation.id);
         persistAndRender();
       }));
-      document.querySelectorAll('[data-go-tab]').forEach((btn)=>btn.addEventListener('click',()=>{activeTab=btn.dataset.goTab||'inicio';renderAll();window.scrollTo({top:0,behavior:'smooth'});}));
+      document.querySelectorAll('[data-focus-target]').forEach((btn)=>btn.addEventListener('click',()=>{const target=$(btn.dataset.focusTarget);if(!target)return;target.scrollIntoView({behavior:'smooth',block:'center'});setTimeout(()=>target.focus(),280);}));
+      document.querySelectorAll('[data-go-tab]').forEach((btn)=>btn.addEventListener('click',()=>{activeTab=btn.dataset.goTab||'inicio';localStorage.setItem('mf_active_tab_v1',activeTab);renderAll();window.scrollTo({top:0,behavior:'smooth'});}));
       document.querySelectorAll('[data-open-quick]').forEach((btn)=>btn.addEventListener('click',()=>{$('#quickModal')?.classList.remove('hidden');if($('#quickFecha')&&!$('#quickFecha').value)$('#quickFecha').value=todayDateKey();$('#quickMonto')?.focus();}));
     };
     function assistantReply(prompt){
@@ -3209,8 +3250,8 @@ alter publication supabase_realtime add table public.mf_states;</div>
       const cutSuggestions=deriveCutSuggestions();
       const nextCard=cardStatementRows(currentMonth)[0];
       if(text.includes('fin de mes')||text.includes('llego'))return `Hoy el panorama del mes marca ${fmtMoney(projection.yaComprometido)} ya salidos, ${fmtMoney(pendingProjection)} todavia por salir y un cierre estimado de ${fmtMoney(projection.cierreEstimado)}.`;
-      if(text.includes('venc')||text.includes('tarjeta'))return nextCard?`El proximo resumen cargado es ${nextCard.nombre}, con cierre el ${fmtDate(nextCard.cierreFecha)} y vencimiento el ${fmtDate(nextCard.vencimientoFecha)} por ${fmtMoney(nextCard.monto)}.`:`Todavia no cargaste vencimientos de resumenes de tarjeta. Podes hacerlo desde Calendario.`;
-      if(text.includes('recurrent')||text.includes('suscrip'))return (data.suscripciones||[]).filter((item)=>item.activo!==false).length?`Ahora los pagos mensuales repetidos viven en Suscripciones. Tenes ${(data.suscripciones||[]).filter((item)=>item.activo!==false).length} activas y se muestran en Calendario.`:`No tenes suscripciones activas cargadas. Si un pago se repite todos los meses, agregalo desde Calendario > Suscripciones.`;
+      if(text.includes('venc')||text.includes('tarjeta'))return nextCard?`El proximo resumen cargado es ${nextCard.nombre}, con cierre el ${fmtDate(nextCard.cierreFecha)} y vencimiento el ${fmtDate(nextCard.vencimientoFecha)} por ${fmtMoney(nextCard.monto)}.`:`Todavia no cargaste vencimientos de resumenes de tarjeta. Podes hacerlo desde Tarjeta de credito.`;
+      if(text.includes('recurrent')||text.includes('suscrip'))return (data.suscripciones||[]).filter((item)=>item.activo!==false).length?`Tenes ${(data.suscripciones||[]).filter((item)=>item.activo!==false).length} suscripciones activas. Podes administrarlas desde Movimientos, en el bloque Suscripciones y debitos automaticos.`:`No tenes suscripciones activas cargadas. Podes agregarlas desde Movimientos, en el bloque Suscripciones y debitos automaticos.`;
       if(text.includes('invert')||text.includes('mercado')||text.includes('dolar')||text.includes('mep')||text.includes('cedear')||text.includes('fci')||text.includes('cripto'))return deriveMarketAdvice();
       if(text.includes('bajar')||text.includes('recortar')||text.includes('disminuir')||text.includes('ajustar'))return cutSuggestions.length?`Hoy miraria ${cutSuggestions.map((item)=>item.cat).join(', ')}. ${cutSuggestions[0].cat}: ${cutSuggestions[0].reason}`:'Todavia no veo categorias variables claras para recortar; el mes viene bastante ordenado.';
       if(text.includes('cuota')||text.includes('tarjeta'))return `Para ${monthLabel(cuotasViewMonth)} tenes ${activeInstallmentsForMonth(cuotasViewMonth).length} cargos de tarjeta activos por ${fmtMoney(activeInstallmentsForMonth(cuotasViewMonth).reduce((acc,item)=>acc+item.montoCuota,0))}. Si hay un error de carga podes editar la compra, y si hubo devolucion podes cancelarla desde Tarjeta de credito.`;
