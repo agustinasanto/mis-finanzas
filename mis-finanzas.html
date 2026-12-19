@@ -956,14 +956,25 @@ alter publication supabase_realtime add table public.mf_states;</div>
     function hasPendingOfflineChanges(){return localStorage.getItem(OFFLINE_DIRTY_KEY)==='1';}
     function markPendingOfflineChanges(){localStorage.setItem(OFFLINE_DIRTY_KEY,'1');}
     function clearPendingOfflineChanges(){localStorage.removeItem(OFFLINE_DIRTY_KEY);}
+    function remoteBaselineKey(){return `mf_remote_stamp:${liveConfig?.url}:${activeCode}`;}
+    function rememberRemoteStamp(stamp){
+      lastRemoteStamp=stamp||'';
+      if(lastRemoteStamp)localStorage.setItem(remoteBaselineKey(),lastRemoteStamp);
+    }
+    function syncFailureMessage(error){
+      if(error?.message==='sync-conflict')return 'Las copias local y de Supabase necesitan revisión. No se sobrescribió ninguna copia.';
+      const {code,text}=classifySupabaseError(error);
+      if(code==='network'||code==='project-not-found'||error?.message==='supabase-timeout')return 'No se pudo contactar al proyecto de Supabase. Revisá si está activo en el panel de Supabase.';
+      return text;
+    }
     function enterOfflineMode(message='Supabase no está disponible. Tus cambios se guardan en este dispositivo.'){
       destroySupabaseClient();
       syncMode='local';
       ensurePresetAccess();
       saveLocal();
       $('#setupOverlay')?.classList.add('hidden');
-      sync('warn','Modo local temporal');
-      setStatus('warn','Supabase no está disponible. La app seguirá funcionando en modo local.');
+      sync('warn',`Sin sincronizar: ${message}`);
+      setStatus('warn',message);
       if(isUnlocked)setLoginStatus('warn',message);
       else lockApp(`${message} Ingresá con tu usuario y contraseña para continuar.`);
       try{renderAll();}catch(error){console.error('Render local fallido',error);}
@@ -1059,11 +1070,16 @@ alter publication supabase_realtime add table public.mf_states;</div>
       });
       return Promise.race([promise,timeout]).finally(()=>clearTimeout(timer));
     }
-    async function writeRemoteRow(client,code,payload){
+    async function writeRemoteRow(client,code,payload,expectedStamp){
       const stamp=new Date().toISOString();
-      const { error } = await client.from(SUPABASE_TABLE).upsert({code,payload,updated_at:stamp},{onConflict:'code'});
+      const row={code,payload,updated_at:stamp},table=client.from(SUPABASE_TABLE);
+      const { data: saved, error } = await (expectedStamp
+        ?table.update(row).eq('code',code).eq('updated_at',expectedStamp).select('updated_at').maybeSingle()
+        :table.insert(row).select('updated_at').single());
+      if(error?.code==='23505')throw new Error('sync-conflict');
       if(error)throw error;
-      lastRemoteStamp=stamp;
+      if(!saved)throw new Error('sync-conflict');
+      if(client===sbClient&&code===activeCode)rememberRemoteStamp(saved.updated_at);
       return stamp;
     }
     async function testSupabaseConnection(url,key,code){
@@ -1399,12 +1415,22 @@ alter publication supabase_realtime add table public.mf_states;</div>
     function queueRemoteSave(){
       if(syncMode!=='remote'||!sbClient||!activeCode)return;
       clearTimeout(saveTimer);
-      saveTimer=setTimeout(async()=>{try{skipRemote=true;await writeRemoteRow(sbClient,activeCode,data);clearPendingOfflineChanges();sync('ok','Cambios sincronizados');}catch(error){skipRemote=false;markPendingOfflineChanges();enterOfflineMode('No pudimos sincronizar el último cambio, pero quedó guardado de forma segura en este dispositivo.');}},700);
+      saveTimer=setTimeout(async()=>{
+        if(!sbClient||syncMode!=='remote'||skipRemote)return;
+        const snapshot=JSON.stringify(data);
+        try{
+          skipRemote=true;
+          await withTimeout(writeRemoteRow(sbClient,activeCode,JSON.parse(snapshot),lastRemoteStamp),12000,'supabase-timeout');
+          if(snapshot===JSON.stringify(data)){clearPendingOfflineChanges();sync('ok','Cambios sincronizados');}
+          else queueRemoteSave();
+        }catch(error){markPendingOfflineChanges();enterOfflineMode(syncFailureMessage(error));}
+        finally{skipRemote=false;}
+      },700);
     }
     function persistAndRender(opts={}){
       normalizeInstallmentPayments(data);
       saveLocal();
-      if(syncMode==='local'&&!opts.localOnly)markPendingOfflineChanges();
+      if(!opts.localOnly)markPendingOfflineChanges();
       renderAll();
       if(!opts.localOnly)queueRemoteSave();
     }
@@ -3310,8 +3336,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
         await initRealtimeSync();
         setLoginStatus('ok','Sincronización recuperada. Tus datos volvieron a estar conectados.');
       }catch(error){
-        const info=classifySupabaseError(error);
-        enterOfflineMode(info.code==='project-not-found'?'El proyecto de Supabase no está activo. Podés seguir usando la app en este dispositivo.':'Supabase sigue sin responder. Podés continuar usando la app normalmente en este dispositivo.');
+        enterOfflineMode(syncFailureMessage(error));
       }finally{
         reconnecting=false;
         if(button)button.disabled=false;
@@ -3321,29 +3346,35 @@ alter publication supabase_realtime add table public.mf_states;</div>
       saveConfig(EMBEDDED_CONFIG);
       if(!hasRemoteConfig(liveConfig)){syncMode='remote';sync('err','No se pudo cargar la conexion embebida');lockApp('No pudimos cargar la conexion. Recarga la pagina.');return;}
       const {client,safeCode}=await connectSupabase(liveConfig.url,liveConfig.key,liveConfig.code);
-      syncMode='remote';sync('warn','Sincronizando con Supabase...');
+      syncMode='connecting';sync('warn','Sincronizando con Supabase...');
       const remote=await withTimeout(readRemoteRow(client,safeCode),12000,'supabase-timeout');
       if(hasPendingOfflineChanges()){
         ensurePresetAccess();
         normalizeInstallmentPayments(data);
-        await withTimeout(writeRemoteRow(client,safeCode,data),12000,'supabase-timeout');
-        clearPendingOfflineChanges();
+        if(remote&&(!remote.updated_at||remote.updated_at!==localStorage.getItem(remoteBaselineKey())))throw new Error('sync-conflict');
+        const snapshot=JSON.stringify(data);
+        await withTimeout(writeRemoteRow(client,safeCode,JSON.parse(snapshot),remote?.updated_at),12000,'supabase-timeout');
+        if(snapshot===JSON.stringify(data))clearPendingOfflineChanges();
       }else if(remote&&remote.payload){
         data=mergeWithDefaults(remote.payload);
         const presetChanged=ensurePresetAccess();
         const paymentsChanged=normalizeInstallmentPayments(data);
-        lastRemoteStamp=remote.updated_at||'';
+        rememberRemoteStamp(remote.updated_at);
         saveLocal();
-        if(presetChanged||paymentsChanged)await withTimeout(writeRemoteRow(client,safeCode,data),12000,'supabase-timeout');
+        if(presetChanged||paymentsChanged)markPendingOfflineChanges();
       }else{
         ensurePresetAccess();
         normalizeInstallmentPayments(data);
-        await withTimeout(writeRemoteRow(client,safeCode,data),12000,'supabase-timeout');
+        const snapshot=JSON.stringify(data);
+        await withTimeout(writeRemoteRow(client,safeCode,JSON.parse(snapshot)),12000,'supabase-timeout');
+        if(snapshot===JSON.stringify(data))clearPendingOfflineChanges();
       }
+      syncMode='remote';
+      if(hasPendingOfflineChanges())queueRemoteSave();
       sbChannel=client.channel(`mf-${safeCode}`).on('postgres_changes',{event:'*',schema:'public',table:SUPABASE_TABLE,filter:`code=eq.${safeCode}`},(payload)=>{
-        if(skipRemote){skipRemote=false;return;}
+        if(client!==sbClient||skipRemote||hasPendingOfflineChanges()||payload.new?.updated_at===lastRemoteStamp)return;
         if(payload.new&&payload.new.payload){
-          lastRemoteStamp=payload.new.updated_at||lastRemoteStamp;
+          rememberRemoteStamp(payload.new.updated_at);
           data=mergeWithDefaults(payload.new.payload);
           const presetChanged=ensurePresetAccess();
           const paymentsChanged=normalizeInstallmentPayments(data);
@@ -3356,9 +3387,10 @@ alter publication supabase_realtime add table public.mf_states;</div>
       }).subscribe();
       sbPoller=setInterval(async()=>{
         try{
+          const baseline=lastRemoteStamp;
           const row=await readRemoteRow(client,safeCode);
-          if(row&&row.updated_at&&row.updated_at!==lastRemoteStamp&&!skipRemote){
-            lastRemoteStamp=row.updated_at;
+          if(client===sbClient&&lastRemoteStamp===baseline&&row&&row.updated_at&&row.updated_at!==baseline&&!skipRemote&&!hasPendingOfflineChanges()){
+            rememberRemoteStamp(row.updated_at);
             data=mergeWithDefaults(row.payload||{});
             const presetChanged=ensurePresetAccess();
             const paymentsChanged=normalizeInstallmentPayments(data);
@@ -3403,11 +3435,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
           }
         },7000);
         initRealtimeSync().catch((error)=>{
-          const info=classifySupabaseError(error);
-          const unavailable=info.code==='project-not-found'
-            ?'El proyecto de Supabase no está activo, pero la app funciona y guarda tus cambios en este dispositivo.'
-            :'Supabase no está disponible ahora, pero la app funciona y guarda tus cambios en este dispositivo.';
-          enterOfflineMode(unavailable);
+          enterOfflineMode(syncFailureMessage(error));
         });
       }else{
         forceEmbeddedConnectionUI();
