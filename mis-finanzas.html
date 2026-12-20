@@ -786,7 +786,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
         if(parseNum(mov.cuotas)!==1){mov.cuotas=1;changed=true;}
         if(!mov.cuenta){mov.cuenta='Tarjeta de credito';changed=true;}
       });
-      movements.filter((mov)=>mov&&mov.tipo==='gasto'&&mov.forma==='cuotas'&&parseNum(mov.cuotas)>=1).forEach((mov)=>{
+      movements.filter((mov)=>mov&&!mov.cancelada&&mov.tipo==='gasto'&&mov.forma==='cuotas'&&parseNum(mov.cuotas)>=1).forEach((mov)=>{
         const paidUntil=Math.min(parseNum(mov.cuotaActual||1)-1,parseNum(mov.cuotas));
         for(let number=1;number<=paidUntil;number++){
           if(findPayment(mov.id,number))continue;
@@ -2664,10 +2664,13 @@ alter publication supabase_realtime add table public.mf_states;</div>
       function group(account){
         const name=String(account||'').trim();
         const key=normalizedCategoryName(name);
-        if(!groups.has(key))groups.set(key,{key,name:name||'Sin tarjeta asignada',rows:[]});
+        if(!groups.has(key))groups.set(key,{key,name:name||'Sin tarjeta asignada',rows:[],purchases:[]});
         return groups.get(key);
       }
       paymentCardNames().forEach(group);
+      data.movimientos.forEach((item)=>{
+        if(item.tipo==='gasto'&&item.forma==='cuotas'&&!item.esPagoCuota)group(item.cuenta).purchases.push(item);
+      });
       activeInstallmentsForMonth(month).forEach((item)=>{
         const purchase=purchases.get(item.id);
         if(!purchase||purchase.cancelada||findInstallmentPayment(item.id,item.cuotaNumero))return;
@@ -2697,9 +2700,8 @@ alter publication supabase_realtime add table public.mf_states;</div>
     function renderCuotas(){
       const month=cuotasViewMonth,groups=creditMonthGroups(month);
       const scoped=creditCardFilter?groups.filter((group)=>`card:${group.key}`===creditCardFilter):groups;
-      const shown=creditCardFilter?scoped:scoped.filter((group)=>group.rows.length);
+      const shown=creditCardFilter?scoped:scoped.filter((group)=>group.rows.length||group.purchases.length);
       const total=(rows,paid)=>fmtMoney(rows.reduce((amount,row)=>amount+(row.paid===paid?row.amount:0),0));
-      const active=data.movimientos.filter((m)=>m.tipo==='gasto'&&m.forma==='cuotas'&&remainingInstallments(m)>0&&!m.cancelada);
       const list=(rows,empty)=>rows||`<p class="muted">${empty}</p>`;
       return sectionTemplate('cuotas',`
         <div class="large card"><div class="card-head"><div><h2>Movimientos por tarjeta</h2><p class="muted">Las cuotas aparecen en su mes de cobro, no en el mes de compra.</p></div></div>
@@ -2708,11 +2710,31 @@ alter publication supabase_realtime add table public.mf_states;</div>
         ${shown.map((group)=>`<article class="large card"><div class="card-head"><h3>${escapeHTML(group.name)}</h3><span class="pill">${escapeHTML(monthLabel(month))}</span></div>
           <div class="inline-fields credit-totals"><div class="list-item"><span>Por pagar</span><strong>${total(group.rows,false)}</strong></div><div class="list-item"><span>Pagado</span><strong>${total(group.rows,true)}</strong></div></div>
           <div class="list">${list([...group.rows].sort((a,b)=>Number(a.paid)-Number(b.paid)).map((row)=>renderCreditMonthRow(row,month)).join(''),'No hay cuotas ni pagos registrados para esta tarjeta en el mes elegido.')}</div>
+          ${renderCreditPurchaseHistory(group.purchases,Boolean(creditCardFilter))}
         </article>`).join('')||'<div class="large card"><p class="muted">No hay cuotas ni pagos registrados para este mes.</p></div>'}
         ${renderCardSettings()}
-        <details class="large card section-details"><summary>Administrar compras activas (${active.length})</summary><div class="list">${list(active.map((item)=>{const next=currentInstallmentNumber(item),due=cuotaMonthKeys(item)[next-1]||installmentStartMonth(item);return `<div class="list-item credit-row"><div><strong>${escapeHTML(item.detalle||item.categoria)}</strong><span>${escapeHTML(item.cuenta||'Sin tarjeta')} · Próximo cobro: ${escapeHTML(monthLabel(due))}</span></div><div class="setup-actions"><button type="button" class="btn-soft" data-edit-cuota="${escapeHTML(item.id)}">Editar</button><button type="button" class="btn-danger" data-cancel-cuota="${escapeHTML(item.id)}">Cancelar por devolución</button></div></div>`;}).join(''),'No hay compras activas.')}</div></details>
         <details class="large card section-details"><summary>Próximos 6 meses</summary><div class="list">${cuotaForecast().map((row)=>`<div class="list-item credit-row"><div><strong>${escapeHTML(monthLabel(row.month))}</strong><span>${Object.entries(row.grouped).map(([name,amount])=>`${escapeHTML(name)}: ${fmtMoney(amount)}`).join(' · ')||'Sin cuotas'}</span></div><strong>${fmtMoney(row.total)}</strong></div>`).join('')}</div></details>
       `);
+    }
+    function renderCreditPurchaseHistory(purchases,expanded){
+      const sorted=[...purchases].sort((a,b)=>String(b.fecha||'').localeCompare(String(a.fecha||'')));
+      const rows=sorted.map((item)=>{
+        const count=parseNum(item.cuotas),remaining=remainingInstallments(item),editable=!item.cancelada&&remaining>0;
+        const first=installmentStartMonth(item);
+        const next=editable?cuotaMonthKeys(item)[currentInstallmentNumber(item)-1]:null;
+        const state=item.cancelada?'Cancelada':remaining<=0?'Pagada':first>currentMonth?'Primer cobro futuro':'Con cuotas pendientes';
+        return `<div class="list-item credit-row card-month-row">
+          <div><strong>${escapeHTML(item.detalle||item.categoria||'Compra')}</strong><span>Compraste el ${fmtDate(item.fecha)}</span>
+          <span>Primer cobro: ${escapeHTML(monthLabel(first))}${next&&next!==first?` · Próximo cobro: ${escapeHTML(monthLabel(next))}`:''}</span>
+          <span>${count<=1?'Pago único':`${count} cuotas de ${fmtMoney(parseNum(item.monto)/count)}`}</span></div>
+          <div class="card-month-value"><span class="credit-state ${remaining<=0&&!item.cancelada?'is-paid':''}">${state}</span><strong>${fmtMoney(item.monto)}</strong><span class="hint">Total de la compra</span></div>
+          ${editable?`<div class="setup-actions"><button type="button" class="btn-soft" data-edit-cuota="${escapeHTML(item.id)}">Editar compra</button><button type="button" class="btn-danger" data-cancel-cuota="${escapeHTML(item.id)}">Cancelar por devolución</button></div>`:''}
+        </div>`;
+      }).join('');
+      return `<details class="section-details home-extra" ${expanded?'open':''}><summary>Historial de compras (${sorted.length})</summary>
+        <p class="muted">Todas las compras de esta tarjeta, sin importar el mes de cobro seleccionado.</p>
+        <div class="list">${rows||'<p class="muted">Todavía no hay compras registradas para esta tarjeta.</p>'}</div>
+      </details>`;
     }
     function renderPlanes(){
       const order={Alta:0,Media:1,Baja:2},statusOrder={Pendiente:0,Reprogramada:1,Comprada:2},plans=[...data.planes].sort((a,b)=>(statusOrder[a.estado]??99)-(statusOrder[b.estado]??99)||(order[a.prioridad]??99)-(order[b.prioridad]??99)||String(a.mes||'').localeCompare(String(b.mes||'')));
