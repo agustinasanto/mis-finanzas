@@ -1576,7 +1576,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
       return Math.min(parseNum(mov?.cuotaActual||1),total);
     }
     function canMarkInstallmentPaid(mov,month){
-      if(!mov||mov.tipo!=='gasto'||mov.forma!=='cuotas'||remainingInstallments(mov)<=0)return false;
+      if(!mov||mov.cancelada||mov.tipo!=='gasto'||mov.forma!=='cuotas'||remainingInstallments(mov)<=0)return false;
       const keys=cuotaMonthKeys(mov);
       return keys[currentInstallmentNumber(mov)-1]===monthKey(month);
     }
@@ -2664,6 +2664,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
       `);
     }
     let creditCardFilter='';
+    const openCreditPurchases=new Set(),openCreditHistories=new Set();
     function creditMonthGroups(month){
       const groups=new Map(), purchases=new Map(data.movimientos.map((item)=>[item.id,item]));
       function group(account){
@@ -2715,13 +2716,13 @@ alter publication supabase_realtime add table public.mf_states;</div>
         ${shown.map((group)=>`<article class="large card"><div class="card-head"><h3>${escapeHTML(group.name)}</h3><span class="pill">${escapeHTML(monthLabel(month))}</span></div>
           <div class="inline-fields credit-totals"><div class="list-item"><span>Por pagar</span><strong>${total(group.rows,false)}</strong></div><div class="list-item"><span>Pagado</span><strong>${total(group.rows,true)}</strong></div></div>
           <div class="list">${list([...group.rows].sort((a,b)=>Number(a.paid)-Number(b.paid)).map((row)=>renderCreditMonthRow(row,month)).join(''),'No hay cuotas ni pagos registrados para esta tarjeta en el mes elegido.')}</div>
-          ${renderCreditPurchaseHistory(group.purchases,Boolean(creditCardFilter))}
+          ${renderCreditPurchaseHistory(group.purchases,Boolean(creditCardFilter),group.key)}
         </article>`).join('')||'<div class="large card"><p class="muted">No hay cuotas ni pagos registrados para este mes.</p></div>'}
         ${renderCardSettings()}
         <details class="large card section-details"><summary>Próximos 6 meses</summary><div class="list">${cuotaForecast().map((row)=>`<div class="list-item credit-row"><div><strong>${escapeHTML(monthLabel(row.month))}</strong><span>${Object.entries(row.grouped).map(([name,amount])=>`${escapeHTML(name)}: ${fmtMoney(amount)}`).join(' · ')||'Sin cuotas'}</span></div><strong>${fmtMoney(row.total)}</strong></div>`).join('')}</div></details>
       `);
     }
-    function renderCreditPurchaseHistory(purchases,expanded){
+    function renderCreditPurchaseHistory(purchases,expanded,cardKey){
       const sorted=[...purchases].sort((a,b)=>String(b.fecha||'').localeCompare(String(a.fecha||'')));
       const rows=sorted.map((item)=>{
         const count=parseNum(item.cuotas),remaining=remainingInstallments(item),editable=!item.cancelada&&remaining>0;
@@ -2729,7 +2730,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
         const months=cuotaMonthKeys(item);
         const next=editable?months[currentInstallmentNumber(item)-1]:null;
         const state=item.cancelada?'Cancelada':remaining<=0?'Pagada':first>currentMonth?'Primer cobro futuro':'Con cuotas pendientes';
-        return `<details class="credit-purchase"><summary class="list-item credit-row card-month-row">
+        return `<details class="credit-purchase" data-credit-purchase="${escapeHTML(item.id)}" ${openCreditPurchases.has(item.id)?'open':''}><summary class="list-item credit-row card-month-row">
           <div><strong>${escapeHTML(item.detalle||item.categoria||'Compra')}</strong><span>Compraste el ${fmtDate(item.fecha)}</span>
           <span>Primer cobro: ${escapeHTML(monthLabel(first))}${next&&next!==first?` · Próximo cobro: ${escapeHTML(monthLabel(next))}`:''}</span>
           <span>${count<=1?'Pago único':`${count} cuotas de ${fmtMoney(parseNum(item.monto)/count)}`}</span></div>
@@ -2740,12 +2741,13 @@ alter publication supabase_realtime add table public.mf_states;</div>
             const payment=findInstallmentPayment(item.id,index+1);
             const amount=payment?parseNum(payment.monto):parseNum(item.monto)/Math.max(1,count);
             const label=payment?'Pagada':item.cancelada?'Cancelada':month>currentMonth?'Programada':'Pendiente';
-            return `<div class="list-item credit-row card-month-row"><div><strong>${count<=1?'Pago único':`Cuota ${index+1} de ${count}`}</strong><span>Mes de cobro: ${escapeHTML(monthLabel(month))}</span></div><div class="card-month-value"><span class="credit-state ${payment?'is-paid':''}">${label}</span><strong>${fmtMoney(amount)}</strong></div></div>`;
+            const canPay=!payment&&editable&&index+1===currentInstallmentNumber(item)&&canMarkInstallmentPaid(item,month);
+            return `<div class="list-item credit-row card-month-row"><div><strong>${count<=1?'Pago único':`Cuota ${index+1} de ${count}`}</strong><span>Mes de cobro: ${escapeHTML(monthLabel(month))}</span></div><div class="card-month-value"><span class="credit-state ${payment?'is-paid':''}">${label}</span><strong>${fmtMoney(amount)}</strong></div>${canPay?`<div class="setup-actions"><button type="button" data-pay-cuota="${escapeHTML(item.id)}" data-pay-month="${escapeHTML(month)}">Marcar pagada</button></div>`:''}</div>`;
           }).join('')}</div>
           ${editable?`<div class="setup-actions"><button type="button" class="btn-soft" data-edit-cuota="${escapeHTML(item.id)}">Editar compra</button><button type="button" class="btn-danger" data-cancel-cuota="${escapeHTML(item.id)}">Cancelar por devolución</button></div>`:''}
         </div></details>`;
       }).join('');
-      return `<details class="section-details home-extra" ${expanded?'open':''}><summary>Historial de compras (${sorted.length})</summary>
+      return `<details class="section-details home-extra" data-credit-history="${escapeHTML(cardKey)}" ${expanded||openCreditHistories.has(cardKey)?'open':''}><summary>Historial de compras (${sorted.length})</summary>
         <p class="muted">Todas las compras de esta tarjeta, sin importar el mes de cobro seleccionado.</p>
         <div class="list">${rows||'<p class="muted">Todavía no hay compras registradas para esta tarjeta.</p>'}</div>
       </details>`;
@@ -3320,6 +3322,19 @@ alter publication supabase_realtime add table public.mf_states;</div>
       finalBindSectionEvents();
       $('#salaryComparisonMonth')?.addEventListener('change',(event)=>{salaryMonth=event.target.value;updateSalaryComparison();});
       $('#creditCardFilter')?.addEventListener('change',(event)=>{creditCardFilter=event.target.value;renderAll();$('#creditCardFilter')?.focus({preventScroll:true});});
+      document.querySelectorAll('[data-credit-purchase], [data-credit-history]').forEach((details)=>{
+        const purchase=details.hasAttribute('data-credit-purchase');
+        const state=purchase?openCreditPurchases:openCreditHistories;
+        const key=purchase?details.dataset.creditPurchase:details.dataset.creditHistory;
+        const remember=()=>{if(details.open)state.add(key);else state.delete(key);};
+        details.addEventListener('toggle',remember);
+        details.addEventListener('click',(event)=>{if(event.target.closest('[data-pay-cuota]'))remember();},true);
+        if(purchase)details.querySelector('[data-pay-cuota]')?.addEventListener('click',()=>{
+          document.querySelectorAll('[data-credit-purchase]').forEach((row)=>{
+            if(row.dataset.creditPurchase===key)row.querySelector('summary')?.focus({preventScroll:true});
+          });
+        });
+      });
       $('#refreshSalaryQuotes')?.addEventListener('click',()=>fetchBlueRate());
       $('#homeChartDetails')?.addEventListener('toggle',(event)=>{
         homeChartOpen=event.currentTarget.open;
