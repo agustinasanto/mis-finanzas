@@ -112,6 +112,11 @@
     .section-details[open]>summary{margin-bottom:14px}
     .credit-row{overflow-wrap:anywhere}
     .credit-totals{margin-bottom:12px}
+    .credit-purchase>summary{list-style:none;cursor:pointer}
+    .credit-purchase>summary::-webkit-details-marker{display:none}
+    .credit-purchase>summary:focus-visible{outline:2px solid #4f7561;outline-offset:2px}
+    .credit-purchase .credit-detail-label{grid-column:1/-1;text-decoration:underline;text-underline-offset:3px}
+    .credit-purchase-body{padding:12px 4px 4px}
     .card-month-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}
     .card-month-row .setup-actions{grid-column:1/-1;margin-top:0}
     .card-month-value{text-align:right}
@@ -2721,15 +2726,24 @@ alter publication supabase_realtime add table public.mf_states;</div>
       const rows=sorted.map((item)=>{
         const count=parseNum(item.cuotas),remaining=remainingInstallments(item),editable=!item.cancelada&&remaining>0;
         const first=installmentStartMonth(item);
-        const next=editable?cuotaMonthKeys(item)[currentInstallmentNumber(item)-1]:null;
+        const months=cuotaMonthKeys(item);
+        const next=editable?months[currentInstallmentNumber(item)-1]:null;
         const state=item.cancelada?'Cancelada':remaining<=0?'Pagada':first>currentMonth?'Primer cobro futuro':'Con cuotas pendientes';
-        return `<div class="list-item credit-row card-month-row">
+        return `<details class="credit-purchase"><summary class="list-item credit-row card-month-row">
           <div><strong>${escapeHTML(item.detalle||item.categoria||'Compra')}</strong><span>Compraste el ${fmtDate(item.fecha)}</span>
           <span>Primer cobro: ${escapeHTML(monthLabel(first))}${next&&next!==first?` · Próximo cobro: ${escapeHTML(monthLabel(next))}`:''}</span>
           <span>${count<=1?'Pago único':`${count} cuotas de ${fmtMoney(parseNum(item.monto)/count)}`}</span></div>
           <div class="card-month-value"><span class="credit-state ${remaining<=0&&!item.cancelada?'is-paid':''}">${state}</span><strong>${fmtMoney(item.monto)}</strong><span class="hint">Total de la compra</span></div>
+          <strong class="credit-detail-label">Detalle de cuotas</strong>
+        </summary><div class="credit-purchase-body">
+          <div class="list">${months.map((month,index)=>{
+            const payment=findInstallmentPayment(item.id,index+1);
+            const amount=payment?parseNum(payment.monto):parseNum(item.monto)/Math.max(1,count);
+            const label=payment?'Pagada':item.cancelada?'Cancelada':month>currentMonth?'Programada':'Pendiente';
+            return `<div class="list-item credit-row card-month-row"><div><strong>${count<=1?'Pago único':`Cuota ${index+1} de ${count}`}</strong><span>Mes de cobro: ${escapeHTML(monthLabel(month))}</span></div><div class="card-month-value"><span class="credit-state ${payment?'is-paid':''}">${label}</span><strong>${fmtMoney(amount)}</strong></div></div>`;
+          }).join('')}</div>
           ${editable?`<div class="setup-actions"><button type="button" class="btn-soft" data-edit-cuota="${escapeHTML(item.id)}">Editar compra</button><button type="button" class="btn-danger" data-cancel-cuota="${escapeHTML(item.id)}">Cancelar por devolución</button></div>`:''}
-        </div>`;
+        </div></details>`;
       }).join('');
       return `<details class="section-details home-extra" ${expanded?'open':''}><summary>Historial de compras (${sorted.length})</summary>
         <p class="muted">Todas las compras de esta tarjeta, sin importar el mes de cobro seleccionado.</p>
