@@ -111,6 +111,29 @@
     .section-details summary{cursor:pointer;font-weight:700}
     .section-details[open]>summary{margin-bottom:14px}
     .credit-row{overflow-wrap:anywhere}
+    .card.home-hero{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:28px;align-items:center;padding:clamp(18px,4vw,44px);background:radial-gradient(ellipse at 92% 4%,#f1dde6,transparent 56%),linear-gradient(135deg,#eef6ef,#fffdfa 72%);border-color:#d9e6db}
+    .home-hero h2{font:500 clamp(1.9rem,4.8vw,3.4rem)/1.05 Georgia,serif;color:#314e42;margin:10px 0 20px}
+    .home-eyebrow,.home-balance-label{display:block;font-size:.79rem;font-weight:750;letter-spacing:.08em;color:#4f6d60}
+    .home-balance{display:block;color:#293f36;font-size:clamp(1.75rem,4vw,2.7rem);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+    .home-hero p{color:#53635a;max-width:45ch}
+    .home-actions{display:flex;gap:8px;flex-wrap:wrap}
+    .home-ledger{margin:0;padding:6px 16px;background:#ffffffa8;border:1px solid #fff;border-radius:18px}
+    .home-ledger div{display:flex;gap:8px;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line)}
+    .home-ledger div:last-child{border:0}
+    .home-ledger dd{margin:0;font-weight:700;text-align:right;overflow-wrap:anywhere}
+    .home-week-total{font-size:1.6rem}
+    .home-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;padding:0;margin:12px 0 0;list-style:none;text-align:center;font-size:.8rem}
+    .home-week-track{height:82px;display:flex;align-items:flex-end;background:#f0eee9;border-radius:8px;overflow:hidden;margin-bottom:6px}
+    .home-week-track span{width:100%;background:linear-gradient(0deg,#8cb59e,#bad4c4);border-radius:8px 8px 0 0}
+    .home-week [aria-current] .home-week-track span{background:linear-gradient(0deg,#638d76,#98baa6)}
+    button.home-category{width:100%;border:1px solid var(--line);padding:10px 12px;border-radius:12px;background:#fff;color:var(--text);box-shadow:none;text-align:left}
+    .home-category::before{display:none}
+    .home-category>span{display:flex;justify-content:space-between;gap:10px;overflow-wrap:anywhere}
+    .home-category:hover{background:#eef6ef;transform:none}
+    .home-category:focus-visible,.home-extra summary:focus-visible{outline:2px solid #4f7561;outline-offset:2px}
+    .home-extra{margin-top:14px}
+    .home-rows .list-item{align-items:center;flex-wrap:wrap;overflow-wrap:anywhere}
+    @media(max-width:640px){.card.home-hero{grid-template-columns:1fr;gap:16px}.home-actions button{flex:1;min-height:44px}}
     .section.active .grid>*{opacity:0;animation:fadeLift .62s cubic-bezier(.2,.7,.2,1) forwards}
     .section.active .grid>*:nth-child(1){animation-delay:.02s}
     .section.active .grid>*:nth-child(2){animation-delay:.06s}
@@ -265,6 +288,7 @@
     .fab{background:linear-gradient(135deg,#4f7561,#c87399);box-shadow:0 18px 34px rgba(79,117,97,.22)}
     @media (prefers-reduced-motion: reduce){
       *,*::before,*::after{animation:none !important;transition:none !important;scroll-behavior:auto !important}
+      .section.active .grid>*{opacity:1}
     }
     @media (max-width:900px){
       .small,.medium,.large{grid-column:span 12}
@@ -1824,7 +1848,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
       document.querySelectorAll('.section').forEach((section)=>section.classList.toggle('active',section.dataset.section===activeTab));
       document.querySelectorAll('.tab-btn').forEach((btn)=>btn.classList.toggle('active',btn.dataset.tab===activeTab));
       if($('#sectionPicker'))$('#sectionPicker').value=activeTab;
-      if(activeTab==='inicio'){drawChart();updateSalaryComparison();}
+      if(activeTab==='inicio'){if($('#homeChartDetails')?.open)drawChart();updateSalaryComparison();}
     }
     const sectionTemplate=(id,inner)=>`<section class="section ${activeTab===id?'active':''}" data-section="${id}"><div class="grid">${inner}</div></section>`;
 
@@ -1948,7 +1972,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
       if(chartAnimationFrame){cancelAnimationFrame(chartAnimationFrame);chartAnimationFrame=null;}
       chartHitboxes=[];
       const scrollWrap=$('#spendChartScroll');
-      const rect=canvas.getBoundingClientRect();
+      const rect=(scrollWrap||canvas).getBoundingClientRect();
       const dpr=Math.max(1,window.devicePixelRatio||1);
       const values=Object.entries(gastosPorCategoriaMes(currentMonth))
         .filter(([,value])=>parseNum(value)>0)
@@ -3131,42 +3155,61 @@ alter publication supabase_realtime add table public.mf_states;</div>
       const cards=Array.isArray(data.tarjetas)?data.tarjetas:[],statements=cardStatementRows(currentMonth);
       return `<div class="large card"><div class="card-head"><div><h2>Cierres y vencimientos</h2><p class="muted">Los recordatorios de tarjeta ahora viven acá.</p></div><span class="pill">${cards.filter((item)=>item.activo!==false).length} activas</span></div><form id="cardForm" class="grid"><div class="medium"><label for="cardNombre">Tarjeta</label><input id="cardNombre" required placeholder="ej. Visa Santander" /></div><div class="medium"><label for="cardMonto">Monto estimado</label><input id="cardMonto" type="number" min="0" step="0.01" placeholder="opcional" /></div><div class="medium"><label for="cardCierre">Día de cierre</label><input id="cardCierre" type="number" min="1" max="31" value="20" /></div><div class="medium"><label for="cardVence">Día de vencimiento</label><input id="cardVence" type="number" min="1" max="31" value="10" /></div><div class="large"><label for="cardNotas">Nota</label><input id="cardNotas" placeholder="ej. pagar desde cuenta sueldo" /></div><div class="large"><button type="submit">Guardar tarjeta</button></div></form><div class="list" style="margin-top:14px">${cards.length?cards.map((item)=>{const statement=statements.find((row)=>row.id===item.id);return `<div class="list-item"><div><strong>${escapeHTML(item.nombre)}</strong><span>Cierra día ${item.cierreDia} · vence día ${item.venceDia}${statement?` · próximo vencimiento ${fmtDate(statement.vencimientoFecha)}`:''}${item.notas?` · ${escapeHTML(item.notas)}`:''}</span></div><div style="text-align:right"><strong>${fmtMoney(parseNum(item.monto))}</strong><div class="setup-actions" style="justify-content:flex-end;margin-top:8px"><button type="button" class="btn-soft" data-toggle-card="${item.id}">${item.activo===false?'Activar':'Pausar'}</button><button type="button" class="btn-danger" data-del-card="${item.id}">Eliminar</button></div></div></div>`;}).join(''):'<div class="status ok">Todavía no cargaste cierres ni vencimientos.</div>'}</div></div>`;
     }
-    function productivitySnapshot(){
-      const metrics=deriveMetrics(),daily=dailySpendSignal(),cuts=deriveCutSuggestions(),payments=monthPaymentRows(),agenda=upcomingAgendaRows(10);
-      const pendingPayments=payments.filter((item)=>item.estado!=='hecho');
-      const now=new Date(),todayStart=new Date(now.getFullYear(),now.getMonth(),now.getDate());
-      const agendaSoon=agenda.filter((item)=>{
-        if(!item.when)return false;
-        const parts=String(item.when).split('-').map(Number);
-        if(parts.length<3)return false;
-        const target=new Date(parts[0],parts[1]-1,parts[2]);
-        const diff=Math.round((target-todayStart)/86400000);
-        return diff>=0&&diff<=7&&item.estado!=='hecho';
+    let homeChartOpen=false,homeSalaryOpen=false;
+    function homeActivity(){
+      const today=todayDateKey(),end=parseCalendarDate(today);
+      const days=Array.from({length:7},(_,index)=>{
+        const date=new Date(end);date.setDate(end.getDate()-6+index);
+        return {date,key:dateInputValue(date),amount:0,count:0};
       });
-      let action={title:'Registrar gastos de hoy',text:'Carga lo que gastaste hoy para que el saldo diario no mienta.',tab:'movimientos',cta:'Cargar movimiento'};
-      if(metrics.ingresosMes<=0)action={title:'Cargar sueldo del mes',text:'Sin ingresos cargados, los presupuestos y el disponible diario quedan incompletos.',tab:'movimientos',cta:'Cargar ingreso'};
-      else if(agendaSoon.length)action={title:'Revisar vencimientos cercanos',text:`Tenes ${agendaSoon.length} compromiso${agendaSoon.length===1?'':'s'} en los proximos 7 dias.`,tab:'cuotas',cta:'Ver vencimientos'};
-      else if(pendingPayments.length)action={title:'Ordenar pagos pendientes',text:`Quedan ${pendingPayments.length} pago${pendingPayments.length===1?'':'s'} del mes sin marcar.`,tab:'movimientos',cta:'Ver movimientos'};
-      else if(cuts[0])action={title:`Mirar ${cuts[0].cat}`,text:cuts[0].reason,tab:'presupuestos',cta:'Ajustar presupuesto'};
-      return{metrics,daily,cuts,pendingPayments,agendaSoon,action};
+      const byDate=new Map(days.map((day)=>[day.key,day]));
+      data.movimientos.forEach((item)=>{
+        const day=byDate.get(item.fecha);
+        if(!day||item.tipo!=='gasto'||item.forma==='cuotas'&&!item.esPagoCuota)return;
+        day.amount+=parseNum(item.monto);day.count++;
+      });
+      return days;
     }
-    const finalRenderInicio=renderInicio;
     renderInicio=function(){
-      let html=finalRenderInicio();
-      html=html
-        .replace(/<div class="small"><div class="kpi"><span>Fondo de emergencia<\/span>[\s\S]*?<\/div><\/div>/,'<div class="small"><div class="kpi"><span>Ahorros</span><strong>Ver solapa</strong><span>Fondo, metas, ahorro libre e inversiones estan centralizados en Ahorros</span></div></div>')
-        .replace(/<div class="list-item"><div><strong>Fondo<\/strong>[\s\S]*?<\/div><\/div>/g,'')
-        .replace(/<div class="list-item"><div><strong>Inversion<\/strong>[\s\S]*?<\/div><\/div>/g,'');
-      const snapshot=productivitySnapshot(),daily=snapshot.daily;
-      const commandCard=`<div class="large card"><div class="card-head"><div><h2>Centro de productividad</h2><p class="muted">Lo mas importante para mantener el mes ordenado.</p></div><span class="pill">${monthLabel(currentMonth)}</span></div><div class="grid"><div class="medium"><div class="soft-panel"><span class="muted">Accion sugerida</span><h3>${escapeHTML(snapshot.action.title)}</h3><p class="muted">${escapeHTML(snapshot.action.text)}</p><div class="setup-actions"><button type="button" data-go-tab="${snapshot.action.tab}">${escapeHTML(snapshot.action.cta)}</button><button type="button" class="btn-soft" data-open-quick="1">Carga rapida</button></div></div></div><div class="medium"><div class="list"><div class="list-item"><div><strong>Disponible por dia</strong><span>${daily.daysLeft} dias para cerrar el mes</span></div><div><strong>${fmtMoney(daily.allowance)}</strong><span class="muted">${daily.status==='warn'?'cuidar hoy':'en rango'}</span></div></div><div class="list-item"><div><strong>Pagos pendientes</strong><span>Vencimientos y pagos puntuales</span></div><strong>${snapshot.pendingPayments.length}</strong></div><div class="list-item"><div><strong>Categorias a mirar</strong><span>${snapshot.cuts[0]?escapeHTML(snapshot.cuts[0].cat):'Sin foco urgente'}</span></div><button type="button" class="btn-soft" data-go-tab="presupuestos">Ver</button></div></div></div></div></div>`;
-      const spendByCategory=gastosPorCategoriaMes(currentMonth);
-      const totalCategorySpend=Object.values(spendByCategory).reduce((acc,value)=>acc+parseNum(value),0);
-      const visibleCategoryCount=Object.values(spendByCategory).filter((value)=>parseNum(value)>0).length;
-      const chartCard=`<div class="large card"><div class="card-head"><h2>Gastos por categoria</h2><span class="pill">${escapeHTML(monthLabel(currentMonth))}</span></div><div class="chart-shell"><div class="chart-scroll" id="spendChartScroll"><canvas id="spendChart" width="1100" height="320"></canvas></div><div class="chart-caption">Desliza horizontalmente para ver todas las categorias y toca un punto para abrir sus movimientos.</div><div class="chart-summary"><div><span>Total gastado en el mes</span><strong>${fmtMoney(totalCategorySpend)}</strong></div><span class="pill">${visibleCategoryCount} categorias</span></div></div></div>`;
-      html=html.replace('<div class="small"><div class="kpi"><span>Saldo del mes</span>',`${commandCard}<div class="small"><div class="kpi"><span>Saldo del mes</span>`);
-      html=html.replace(/<\/div><\/section>$/, `<div class="large card"><div class="card-head"><h2>Sueldo en dólares</h2><div><label for="salaryComparisonMonth">Mes del sueldo</label><input id="salaryComparisonMonth" type="month" value="${escapeHTML(salaryMonth||currentMonth)}" /></div></div><div id="salaryComparisonResult" aria-live="polite"></div><p class="hint">Compara tu sueldo en pesos al dólar blue vendedor de cada fuente. Se usan las últimas cotizaciones disponibles, no las históricas del mes elegido. No se envía tu sueldo a las fuentes.</p><button type="button" class="btn-soft" id="refreshSalaryQuotes">Actualizar cotizaciones</button></div></div></section>`);
-      html=html.replace(/<div class="large card"><div class="card-head"><h2>Gastos por categoria<\/h2><span class="pill">Canvas<\/span><\/div><div class="chart-shell"><div class="chart-scroll" id="spendChartScroll"><canvas id="spendChart" width="1100" height="280"><\/canvas><\/div><div class="chart-caption">[\s\S]*?<\/div><\/div><\/div>/,chartCard);
-      return html;
+      const metrics=deriveMetrics(),days=homeActivity(),today=todayDateKey();
+      const volume=days.reduce((sum,day)=>sum+day.amount,0),peak=Math.max(1,...days.map((day)=>day.amount));
+      const weekdays=new Intl.DateTimeFormat('es-AR',{weekday:'short'});
+      const categories=Object.entries(gastosPorCategoriaMes(currentMonth)).filter(([,amount])=>amount>0).sort((a,b)=>b[1]-a[1]);
+      const categoryTotal=categories.reduce((sum,[,amount])=>sum+amount,0);
+      const recent=latestMovimientos(4);
+      const budget=presupuestoRows().filter((row)=>row.presupuesto>0&&row.gastado>row.presupuesto).sort((a,b)=>(b.gastado-b.presupuesto)-(a.gastado-a.presupuesto))[0];
+      const end=parseCalendarDate(today);end.setDate(end.getDate()+7);
+      const deadline=dateInputValue(end);
+      const due=upcomingAgendaRows(Infinity).find((item)=>item.source==='tarjeta'&&item.when>=today&&item.when<=deadline);
+      const priorities=[
+        due?`<div class="list-item"><div><strong>${escapeHTML(due.titulo)}</strong><span>Vencimiento: ${fmtDate(due.when)}</span></div><button type="button" class="btn-soft" data-go-tab="cuotas">Ver tarjeta</button></div>`:'',
+        budget?`<div class="list-item"><div><strong>${escapeHTML(budget.cat)}</strong><span>${fmtMoney(budget.gastado-budget.presupuesto)} por encima del presupuesto</span></div><button type="button" class="btn-soft" data-go-tab="presupuestos">Ver límites</button></div>`:'',
+        !metrics.ingresosMes?`<div class="list-item"><div><strong>Cargá un ingreso</strong><span>Así el saldo del mes refleja lo que entró.</span></div><button type="button" class="btn-soft" data-open-quick="ingreso">Registrar</button></div>`:''
+      ].join('');
+      return sectionTemplate('inicio',`
+        <div class="large card home-hero">
+          <div class="home-hero-main"><span class="home-eyebrow">MI MES · ${escapeHTML(monthLabel(currentMonth))}</span>
+            <h2>Tu dinero, a la vista.</h2>
+            <span class="home-balance-label">Saldo del mes</span><strong class="home-balance">${fmtMoney(metrics.saldo)}</strong>
+            <p>Incluye cuotas previstas, inversiones y movimientos del fondo. No es el saldo de tu banco.</p>
+            <div class="home-actions"><button type="button" data-open-quick="gasto">Registrar gasto</button><button type="button" class="btn-soft" data-open-quick="ingreso">Registrar ingreso</button></div>
+          </div>
+          <dl class="home-ledger"><div><dt>Ingresos registrados</dt><dd>${fmtMoney(metrics.ingresosMes)}</dd></div><div><dt>Salidas del mes</dt><dd>${fmtMoney(metrics.salidasMes)}</dd></div>${metrics.retirosFondoMes?`<div><dt>Recuperado del fondo</dt><dd>${fmtMoney(metrics.retirosFondoMes)}</dd></div>`:''}
+          <div><dt>Cuotas pendientes <small>(ya incluidas)</small></dt><dd>${fmtMoney(metrics.cuotasMes)}</dd></div></dl>
+        </div>
+        <div class="medium card"><div class="card-head"><h2>Últimos 7 días</h2><span class="pill">Hasta hoy</span></div>
+          <strong class="home-week-total">${fmtMoney(volume)}</strong><p class="muted">Egresos registrados, sin cuotas pendientes.</p>
+          <ol class="home-week">${days.map((day)=>`<li aria-label="${fmtDate(day.key)}: ${fmtMoney(day.amount)}" title="${fmtDate(day.key)}: ${fmtMoney(day.amount)}"${day.key===today?' aria-current="date"':''}><div class="home-week-track"><span style="height:${day.amount>0?Math.max(4,day.amount/peak*100):0}%"></span></div><span>${weekdays.format(day.date)}</span></li>`).join('')}</ol>
+          ${days.some((day)=>day.count)?'':'<p class="hint">No hay egresos registrados en estos siete días.</p>'}
+        </div>
+        <div class="medium card"><div class="card-head"><h2>Para revisar</h2></div><div class="list home-rows">${priorities||'<p class="muted">No hay vencimientos de tarjeta en los próximos siete días ni categorías por encima de su presupuesto.</p>'}<div class="list-item"><div><strong>Cuotas del mes</strong><span>Pendientes y pagos registrados</span></div><button type="button" class="btn-soft" data-go-tab="cuotas" data-current-credit-month>Ver cuotas</button></div></div></div>
+        <div class="medium card"><div class="card-head"><h2>Gastos por categoría</h2><span class="pill">${fmtMoney(categoryTotal)} en total</span></div>
+          <div class="list">${categories.map(([name,amount])=>`<button type="button" class="home-category" data-home-category="${escapeHTML(name)}"><span><strong>${escapeHTML(name)}</strong><strong>${fmtMoney(amount)}</strong></span></button>`).join('')||'<p class="muted">Todavía no hay gastos por categoría en este mes.</p>'}</div>
+          ${categories.length?`<details class="section-details home-extra" id="homeChartDetails" ${homeChartOpen?'open':''}><summary>Ver gráfico de curvas</summary><div class="chart-shell"><div class="chart-scroll" id="spendChartScroll"><canvas id="spendChart" width="1100" height="320"></canvas></div><p class="chart-caption">Podés deslizar el gráfico o tocar una categoría de la lista para ver sus movimientos.</p></div></details>`:''}
+        </div>
+        <div class="medium card"><div class="card-head"><h2>Últimos movimientos</h2><button type="button" class="btn-soft" data-go-tab="movimientos" data-clear-home-filters>Ver historial</button></div><div class="list home-rows">${recent.map((m)=>`<div class="list-item"><div><strong>${escapeHTML(m.detalle||m.categoria||'Movimiento')}</strong><span>${fmtDate(m.fecha)} · ${escapeHTML(m.categoria||'Otros')}${m.forma==='cuotas'&&!m.esPagoCuota?' · Compra en cuotas':''}</span></div><strong>${m.tipo==='ingreso'?'+':'−'} ${fmtMoney(m.monto)}</strong></div>`).join('')||'<p class="muted">Tus movimientos nuevos van a aparecer acá.</p>'}</div></div>
+        <details class="large card section-details" id="homeSalaryDetails" ${homeSalaryOpen?'open':''}><summary>Sueldo en dólares</summary><div class="card-head"><div><label for="salaryComparisonMonth">Mes del sueldo</label><input id="salaryComparisonMonth" type="month" value="${escapeHTML(salaryMonth||currentMonth)}" /></div><button type="button" class="btn-soft" id="refreshSalaryQuotes">Actualizar cotizaciones</button></div><div id="salaryComparisonResult" aria-live="polite"></div><p class="hint">Compará el sueldo del mes elegido al dólar blue vendedor actual de cada fuente. No se usan cotizaciones históricas ni se comparte tu sueldo.</p></details>
+      `);
     };
     const finalRenderMovimientos=renderMovimientos;
     renderMovimientos=function(){
@@ -3196,6 +3239,12 @@ alter publication supabase_realtime add table public.mf_states;</div>
       finalBindSectionEvents();
       $('#salaryComparisonMonth')?.addEventListener('change',(event)=>{salaryMonth=event.target.value;updateSalaryComparison();});
       $('#refreshSalaryQuotes')?.addEventListener('click',()=>fetchBlueRate());
+      $('#homeChartDetails')?.addEventListener('toggle',(event)=>{
+        homeChartOpen=event.currentTarget.open;
+        if(homeChartOpen&&activeTab==='inicio')drawChart();
+      });
+      $('#homeSalaryDetails')?.addEventListener('toggle',(event)=>{homeSalaryOpen=event.currentTarget.open;});
+      document.querySelectorAll('[data-home-category]').forEach((button)=>button.addEventListener('click',()=>openCategoryModal(button.dataset.homeCategory)));
       $('#newCreditPurchase')?.addEventListener('click',()=>{
         activeTab='movimientos';
         localStorage.setItem('mf_active_tab_v1',activeTab);
@@ -3305,8 +3354,22 @@ alter publication supabase_realtime add table public.mf_states;</div>
         persistAndRender();
       }));
       document.querySelectorAll('[data-focus-target]').forEach((btn)=>btn.addEventListener('click',()=>{const target=$(btn.dataset.focusTarget);if(!target)return;target.scrollIntoView({behavior:'smooth',block:'center'});setTimeout(()=>target.focus(),280);}));
-      document.querySelectorAll('[data-go-tab]').forEach((btn)=>btn.addEventListener('click',()=>{activeTab=btn.dataset.goTab||'inicio';localStorage.setItem('mf_active_tab_v1',activeTab);renderAll();window.scrollTo({top:0,behavior:'smooth'});}));
-      document.querySelectorAll('[data-open-quick]').forEach((btn)=>btn.addEventListener('click',()=>{$('#quickModal')?.classList.remove('hidden');if($('#quickFecha')&&!$('#quickFecha').value)$('#quickFecha').value=todayDateKey();$('#quickMonto')?.focus();}));
+      document.querySelectorAll('[data-go-tab]').forEach((btn)=>btn.addEventListener('click',()=>{
+        if(btn.hasAttribute('data-clear-home-filters'))movementFilters={query:'',tipo:'',categoria:'',desde:'',hasta:''};
+        if(btn.hasAttribute('data-current-credit-month'))cuotasViewMonth=currentMonth;
+        activeTab=btn.dataset.goTab||'inicio';localStorage.setItem('mf_active_tab_v1',activeTab);renderAll();window.scrollTo({top:0,behavior:'smooth'});
+      }));
+      document.querySelectorAll('[data-open-quick]').forEach((btn)=>btn.addEventListener('click',()=>{
+        const type=btn.dataset.openQuick;
+        if(type==='gasto'||type==='ingreso'){
+          $('#quickTipo').value=type;
+          $('#quickForma').value='contado';
+          $('#quickForma').dispatchEvent(new Event('change'));
+          if(type==='ingreso'&&data.categorias.includes('Sueldo'))$('#quickCategoria').value='Sueldo';
+          else if(type==='gasto'&&isIncomeCategory($('#quickCategoria').value))$('#quickCategoria').value=data.categorias.find((cat)=>!isIncomeCategory(cat))||'';
+        }
+        $('#fabQuick')?.click();
+      }));
     };
     function assistantReply(prompt){
       const text=String(prompt||'').toLowerCase();
