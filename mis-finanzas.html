@@ -111,6 +111,13 @@
     .section-details summary{cursor:pointer;font-weight:700}
     .section-details[open]>summary{margin-bottom:14px}
     .credit-row{overflow-wrap:anywhere}
+    .credit-totals{margin-bottom:12px}
+    .card-month-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}
+    .card-month-row .setup-actions{grid-column:1/-1;margin-top:0}
+    .card-month-value{text-align:right}
+    .card-month-value strong{margin-top:5px}
+    .card-month-value .credit-state{display:inline-block;padding:3px 8px;border-radius:999px;background:var(--warn);font-size:.8rem}
+    .card-month-value .credit-state.is-paid{background:var(--ok)}
     .card.home-hero{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:28px;align-items:center;padding:clamp(18px,4vw,44px);background:radial-gradient(ellipse at 92% 4%,#f1dde6,transparent 56%),linear-gradient(135deg,#eef6ef,#fffdfa 72%);border-color:#d9e6db}
     .home-hero h2{font:500 clamp(1.9rem,4.8vw,3.4rem)/1.05 Georgia,serif;color:#314e42;margin:10px 0 20px}
     .home-eyebrow,.home-balance-label{display:block;font-size:.79rem;font-weight:750;letter-spacing:.08em;color:#4f6d60}
@@ -2651,19 +2658,57 @@ alter publication supabase_realtime add table public.mf_states;</div>
         </div>
       `);
     }
+    let creditCardFilter='';
+    function creditMonthGroups(month){
+      const groups=new Map(), purchases=new Map(data.movimientos.map((item)=>[item.id,item]));
+      function group(account){
+        const name=String(account||'').trim();
+        const key=normalizedCategoryName(name);
+        if(!groups.has(key))groups.set(key,{key,name:name||'Sin tarjeta asignada',rows:[]});
+        return groups.get(key);
+      }
+      paymentCardNames().forEach(group);
+      activeInstallmentsForMonth(month).forEach((item)=>{
+        const purchase=purchases.get(item.id);
+        if(!purchase||purchase.cancelada||findInstallmentPayment(item.id,item.cuotaNumero))return;
+        group(purchase.cuenta).rows.push({item,purchase,number:item.cuotaNumero,amount:item.montoCuota,paid:false});
+      });
+      data.movimientos.forEach((item)=>{
+        if(!item.esPagoCuota||item.tipo!=='gasto'||monthKey(item.fecha)!==month)return;
+        const purchase=purchases.get(item.cuotaPagoDe);
+        const account=item.cuenta||purchase?.cuenta;
+        const generic=normalizedCategoryName(account)===normalizedCategoryName(CREDIT_CARD_CATEGORY);
+        group(generic?purchase?.cuenta||'':account).rows.push({item,purchase,number:parseNum(item.cuotaPagoNumero),amount:parseNum(item.monto),paid:true});
+      });
+      return [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'es'));
+    }
+    function renderCreditMonthRow(row,month){
+      const {item,purchase,number,amount,paid}=row;
+      const total=parseNum(purchase?.cuotas);
+      const installment=total===1?'Pago único':total&&number?`Cuota ${number} de ${total}`:'Cuota registrada';
+      const title=purchase?.detalle||purchase?.categoria||item.detalle||'Pago de cuota';
+      return `<div class="list-item credit-row card-month-row">
+        <div><strong>${escapeHTML(title)}</strong><span>${installment}${purchase?.fecha?` · Compra del ${fmtDate(purchase.fecha)}`:''}</span>
+        ${paid?'<span class="hint">Pago registrado en Movimientos</span>':!item.isCurrentDue?`<span class="hint">Primero registrá la cuota ${item.nextPendingNumber}.</span>`:''}</div>
+        <div class="card-month-value"><span class="credit-state ${paid?'is-paid':''}">${paid?'Pagada':item.isCurrentDue?'Pendiente':'Programada'}</span><strong>${fmtMoney(amount)}</strong></div>
+        ${!paid?`<div class="setup-actions"><button type="button" class="btn-soft" data-edit-cuota="${escapeHTML(item.id)}">Editar compra</button>${item.isCurrentDue?`<button type="button" data-pay-cuota="${escapeHTML(item.id)}" data-pay-month="${escapeHTML(month)}">Marcar pagada</button>`:''}</div>`:''}
+      </div>`;
+    }
     function renderCuotas(){
-      const month=cuotasViewMonth, pending=activeInstallmentsForMonth(month);
-      const paid=data.movimientos.filter((m)=>m.esPagoCuota&&m.tipo==='gasto'&&monthKey(m.fecha)===month).sort((a,b)=>b.fecha.localeCompare(a.fecha));
-      const groups=Object.entries(pending.reduce((rows,item)=>{(rows[item.cuenta]??=[]).push(item);return rows;},Object.create(null)));
-      const total=(rows,key)=>fmtMoney(rows.reduce((sum,row)=>sum+parseNum(row[key]),0));
-      const active=data.movimientos.filter((m)=>m.tipo==='gasto'&&m.forma==='cuotas'&&remainingInstallments(m)>0);
+      const month=cuotasViewMonth,groups=creditMonthGroups(month);
+      const scoped=creditCardFilter?groups.filter((group)=>`card:${group.key}`===creditCardFilter):groups;
+      const shown=creditCardFilter?scoped:scoped.filter((group)=>group.rows.length);
+      const total=(rows,paid)=>fmtMoney(rows.reduce((amount,row)=>amount+(row.paid===paid?row.amount:0),0));
+      const active=data.movimientos.filter((m)=>m.tipo==='gasto'&&m.forma==='cuotas'&&remainingInstallments(m)>0&&!m.cancelada);
       const list=(rows,empty)=>rows||`<p class="muted">${empty}</p>`;
       return sectionTemplate('cuotas',`
-        <div class="large card"><div class="card-head"><h2>Resumen de cuotas</h2><div><label for="cuotasViewMonth">Mes a revisar</label><input id="cuotasViewMonth" type="month" value="${escapeHTML(month)}" /></div></div>
-          <div class="inline-fields"><div class="list-item"><div><strong>Pendiente del mes</strong><span>${pending.length} cargos</span></div><strong>${total(pending,'montoCuota')}</strong></div><div class="list-item"><div><strong>Pagado del mes</strong><span>${paid.length} pagos registrados</span></div><strong>${total(paid,'monto')}</strong></div></div>
+        <div class="large card"><div class="card-head"><div><h2>Movimientos por tarjeta</h2><p class="muted">Las cuotas aparecen en su mes de cobro, no en el mes de compra.</p></div></div>
+          <div class="inline-fields"><div><label for="cuotasViewMonth">Mes de cobro</label><input id="cuotasViewMonth" type="month" value="${escapeHTML(month)}" /></div><div><label for="creditCardFilter">Tarjeta</label><select id="creditCardFilter"><option value="">Todas las tarjetas</option>${groups.map((group)=>`<option value="card:${escapeHTML(group.key)}" ${creditCardFilter===`card:${group.key}`?'selected':''}>${escapeHTML(group.name)}</option>`).join('')}</select></div></div>
         </div>
-        <div class="large card"><h2>Por pagar, por tarjeta</h2><div class="list">${list(groups.map(([card,items])=>`<div class="soft-panel"><div class="card-head"><h3>${escapeHTML(card)}</h3><strong>${total(items,'montoCuota')}</strong></div><div class="list">${items.map((item)=>`<div class="list-item credit-row"><div><strong>${escapeHTML(item.detalle)}</strong><span>${item.cuotas===1?'Pago único':`Cuota ${item.cuotaNumero} de ${item.cuotas}`}</span>${item.isCurrentDue?'':`<span class="muted">Primero registrá la cuota ${item.nextPendingNumber}.</span>`}</div><div><strong>${fmtMoney(item.montoCuota)}</strong><div class="setup-actions"><button type="button" class="btn-soft" data-edit-cuota="${escapeHTML(item.id)}">Editar compra</button>${item.isCurrentDue?`<button type="button" data-pay-cuota="${escapeHTML(item.id)}" data-pay-month="${escapeHTML(month)}">Marcar pagada</button>`:''}</div></div></div>`).join('')}</div></div>`).join(''),'No hay cuotas pendientes para este mes.')}</div></div>
-        <details class="large card section-details"><summary>Pagos registrados (${paid.length})</summary><div class="list">${list(paid.map((item)=>`<div class="list-item credit-row"><div><strong>${escapeHTML(item.detalle||'Pago de cuota')}</strong><span>${fmtDate(item.fecha)} · ${escapeHTML(item.cuenta||'Sin tarjeta')}</span></div><strong>${fmtMoney(item.monto)}</strong></div>`).join(''),'No hay pagos registrados para este mes.')}</div></details>
+        ${shown.map((group)=>`<article class="large card"><div class="card-head"><h3>${escapeHTML(group.name)}</h3><span class="pill">${escapeHTML(monthLabel(month))}</span></div>
+          <div class="inline-fields credit-totals"><div class="list-item"><span>Por pagar</span><strong>${total(group.rows,false)}</strong></div><div class="list-item"><span>Pagado</span><strong>${total(group.rows,true)}</strong></div></div>
+          <div class="list">${list([...group.rows].sort((a,b)=>Number(a.paid)-Number(b.paid)).map((row)=>renderCreditMonthRow(row,month)).join(''),'No hay cuotas ni pagos registrados para esta tarjeta en el mes elegido.')}</div>
+        </article>`).join('')||'<div class="large card"><p class="muted">No hay cuotas ni pagos registrados para este mes.</p></div>'}
         ${renderCardSettings()}
         <details class="large card section-details"><summary>Administrar compras activas (${active.length})</summary><div class="list">${list(active.map((item)=>{const next=currentInstallmentNumber(item),due=cuotaMonthKeys(item)[next-1]||installmentStartMonth(item);return `<div class="list-item credit-row"><div><strong>${escapeHTML(item.detalle||item.categoria)}</strong><span>${escapeHTML(item.cuenta||'Sin tarjeta')} · Próximo cobro: ${escapeHTML(monthLabel(due))}</span></div><div class="setup-actions"><button type="button" class="btn-soft" data-edit-cuota="${escapeHTML(item.id)}">Editar</button><button type="button" class="btn-danger" data-cancel-cuota="${escapeHTML(item.id)}">Cancelar por devolución</button></div></div>`;}).join(''),'No hay compras activas.')}</div></details>
         <details class="large card section-details"><summary>Próximos 6 meses</summary><div class="list">${cuotaForecast().map((row)=>`<div class="list-item credit-row"><div><strong>${escapeHTML(monthLabel(row.month))}</strong><span>${Object.entries(row.grouped).map(([name,amount])=>`${escapeHTML(name)}: ${fmtMoney(amount)}`).join(' · ')||'Sin cuotas'}</span></div><strong>${fmtMoney(row.total)}</strong></div>`).join('')}</div></details>
@@ -3238,6 +3283,7 @@ alter publication supabase_realtime add table public.mf_states;</div>
     bindSectionEvents=function(){
       finalBindSectionEvents();
       $('#salaryComparisonMonth')?.addEventListener('change',(event)=>{salaryMonth=event.target.value;updateSalaryComparison();});
+      $('#creditCardFilter')?.addEventListener('change',(event)=>{creditCardFilter=event.target.value;renderAll();$('#creditCardFilter')?.focus({preventScroll:true});});
       $('#refreshSalaryQuotes')?.addEventListener('click',()=>fetchBlueRate());
       $('#homeChartDetails')?.addEventListener('toggle',(event)=>{
         homeChartOpen=event.currentTarget.open;
